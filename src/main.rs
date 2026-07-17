@@ -1,0 +1,320 @@
+mod config;
+mod error;
+mod logging;
+mod models;
+mod report;
+mod retry;
+mod runtime;
+mod transport;
+
+use chrono::Utc;
+use clap::{Parser, Subcommand};
+use config::EccConfig;
+use error::{EccError, EccResult};
+use std::path::PathBuf;
+use std::process;
+
+#[derive(Parser)]
+#[command(name = "ectool", version, about = "Email Connectivity Checker foundation CLI")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+
+    #[arg(long, global = true)]
+    config: Option<PathBuf>,
+    #[arg(long, global = true)]
+    profile: Option<String>,
+    #[arg(long, global = true, default_value = "info")]
+    log_level: String,
+    #[arg(long, global = true, value_enum, default_value_t = logging::LogFormat::Json)]
+    log_format: logging::LogFormat,
+    #[arg(long, global = true, default_value = "json")]
+    report_format: String,
+    #[arg(long, global = true)]
+    include_sensitive: bool,
+    #[arg(long, global = true)]
+    output_dir: Option<PathBuf>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    Run(RunCommand),
+    List(ListCommand),
+    Batch(BatchCommand),
+    Config(ConfigCommand),
+    Report(ReportCommand),
+}
+
+#[derive(clap::Args)]
+struct RunCommand {
+    #[arg(long)]
+    suite: String,
+    #[arg(long)]
+    scenario: String,
+    #[arg(long)]
+    tenant: Option<String>,
+    #[arg(long)]
+    format: Option<report::ReportFormat>,
+    #[arg(long)]
+    output: Option<PathBuf>,
+}
+
+#[derive(clap::Args)]
+struct ListCommand {
+    #[arg(long)]
+    suite: Option<String>,
+}
+
+#[derive(clap::Args)]
+struct BatchCommand {
+    #[arg(long)]
+    file: PathBuf,
+    #[arg(long)]
+    parallel: Option<u16>,
+    #[arg(long)]
+    max_workers: Option<u16>,
+}
+
+#[derive(clap::Args)]
+struct ConfigCommand {
+    #[command(subcommand)]
+    command: ConfigSubCommand,
+}
+
+#[derive(Subcommand)]
+enum ConfigSubCommand {
+    /// list profiles
+    List,
+    /// print active profile
+    Show {
+        #[arg(long)]
+        profile: Option<String>,
+    },
+    /// write default config file at path
+    Init {
+        #[arg(long)]
+        file: PathBuf,
+    },
+}
+
+#[derive(clap::Args)]
+struct ReportCommand {
+    #[command(subcommand)]
+    command: ReportSubCommand,
+}
+
+#[derive(Subcommand)]
+enum ReportSubCommand {
+    /// print report contents in a specific format
+    View {
+        file: PathBuf,
+        #[arg(long)]
+        format: Option<report::ReportFormat>,
+    },
+    /// compare two reports
+    Diff {
+        left: PathBuf,
+        right: PathBuf,
+    },
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct BatchManifest {
+    runs: Vec<RunManifestItem>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct RunManifestItem {
+    suite: String,
+    scenario: String,
+    tenant: Option<String>,
+}
+
+fn main() {
+    if let Err(err) = run() {
+        eprintln!("failure: {}", err);
+        process::exit(1);
+    }
+}
+
+fn run() -> EccResult<()> {
+    let args = Cli::parse();
+    let config = EccConfig::load(args.config.as_deref())?;
+    let mut logging_cfg = config
+        .resolve_profile(args.profile.as_deref())
+        .logging
+        .clone();
+    logging_cfg.log_level = args.log_level.clone();
+    logging_cfg.log_format = args.log_format.clone();
+    logging_cfg.include_sensitive = args.include_sensitive;
+    logging::bootstrap_logging(&logging_cfg)?;
+    logging::init_trace_fields();
+
+    match &args.command {
+        Command::Run(cmd) => run_command(&config, &args, cmd)?,
+        Command::List(cmd) => list_command(cmd)?,
+        Command::Batch(cmd) => batch_command(&config, cmd)?,
+        Command::Config(cmd) => config_command(cmd)?,
+        Command::Report(cmd) => report_command(cmd)?,
+    }
+    Ok(())
+}
+
+fn run_command(config: &EccConfig, cli: &Cli, cmd: &RunCommand) -> EccResult<()> {
+    let profile = config.resolve_profile(cli.profile.as_deref()).clone();
+    let suite = cmd.suite.clone();
+    let scenario = cmd.scenario.clone();
+    let tenant = cmd.tenant.clone();
+
+    let mut session = runtime::RunSession::new(
+        format!("run-{}", Utc::now().timestamp_millis()),
+        suite.clone(),
+        scenario.clone(),
+        tenant,
+        None,
+        profile,
+        runtime::RunMode::Single,
+    );
+    let plan = runtime::RunPlan::default_for(&suite, &scenario);
+    let run = runtime::execute_run(&mut session, plan, &runtime::NoopHooks)?;
+    let format = cmd
+        .format
+        .or_else(|| parse_report_format(&cli.report_format))
+        .unwrap_or(report::ReportFormat::Json);
+
+    let report = report::emit_bundle(run.clone(), vec![], std::collections::BTreeMap::new());
+    let output_path = cmd.output.clone();
+    let path = report::write_report(&report, format, output_path.clone())?;
+    let rendered = if output_path.is_none() {
+        report::serialize_report(&report, format)?
+    } else {
+        String::new()
+    };
+    if output_path.is_none() {
+        println!("{}", rendered);
+    } else {
+        println!("report written to {}", path.display());
+    }
+    Ok(())
+}
+
+fn list_command(cmd: &ListCommand) -> EccResult<()> {
+    let suites = [
+        "exchange-online",
+        "exchange-server",
+        "internet-email",
+        "exchange-web-services",
+        "outlook-connectivity",
+    ];
+    println!("Available suites:");
+    for suite in suites {
+        if cmd.suite.as_ref().is_none_or(|value| value == suite) {
+            println!(" - {}", suite);
+        }
+    }
+    Ok(())
+}
+
+fn batch_command(config: &EccConfig, cmd: &BatchCommand) -> EccResult<()> {
+    let data = std::fs::read_to_string(&cmd.file)?;
+    let manifest = if is_yaml_path(&cmd.file) {
+        serde_yaml::from_str::<BatchManifest>(&data).map_err(|err| EccError::Config {
+            message: err.to_string(),
+            details: None,
+        })?
+    } else {
+        serde_json::from_str::<BatchManifest>(&data).map_err(|err| EccError::Config {
+            message: err.to_string(),
+            details: None,
+        })?
+    };
+
+    for item in manifest.runs {
+        let item_tenant = item.tenant.clone();
+        println!(
+            "running {}::{} tenant={:?} workers={:?} parallel={:?}",
+            item.suite, item.scenario, item_tenant, cmd.max_workers, cmd.parallel
+        );
+        let mut session = runtime::RunSession::new(
+            format!("run-{}", Utc::now().timestamp_millis()),
+            item.suite.clone(),
+            item.scenario.clone(),
+            item_tenant,
+            None,
+            config
+                .resolve_profile(Some(config.active_profile.as_str()))
+                .clone(),
+            runtime::RunMode::Batch,
+        );
+        let plan = runtime::RunPlan::default_for(&item.suite, &item.scenario);
+        let run = runtime::execute_run(&mut session, plan, &runtime::NoopHooks)?;
+        let bundle = report::emit_bundle(run, vec![], std::collections::BTreeMap::new());
+        let _ = report::write_report(&bundle, report::ReportFormat::Json, None)?;
+    }
+    Ok(())
+}
+
+fn config_command(cmd: &ConfigCommand) -> EccResult<()> {
+    let current = EccConfig::load(None)?;
+    match &cmd.command {
+        ConfigSubCommand::List => {
+            println!("active profile: {}", current.active_profile);
+            for (name, profile) in current.profiles {
+                println!(
+                    "{} -> aliases={} credentials={} output={:?}",
+                    name,
+                    profile.endpoint_aliases.len(),
+                    profile.credential_references.len(),
+                    profile.default_output_folder
+                );
+            }
+        }
+        ConfigSubCommand::Show { profile } => {
+            let p = current.resolve_profile(profile.as_deref());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(p).map_err(|err| EccError::Config {
+                    message: err.to_string(),
+                    details: None,
+                })?
+            );
+        }
+        ConfigSubCommand::Init { file } => {
+            config::generate_default_profile_file(&file)?;
+            println!("default config written to {}", file.display());
+        }
+    }
+    Ok(())
+}
+
+fn report_command(cmd: &ReportCommand) -> EccResult<()> {
+    match &cmd.command {
+        ReportSubCommand::View { file, format } => {
+            let report = report::parse_report(file)?;
+            let fmt = format.unwrap_or_else(|| report::detect_format(file));
+            println!("{}", report::serialize_report(&report, fmt)?);
+        }
+        ReportSubCommand::Diff { left, right } => {
+            let left_report = report::parse_report(left)?;
+            let right_report = report::parse_report(right)?;
+            println!("{}", report::run_diff(&left_report.run, &right_report.run));
+        }
+    }
+    Ok(())
+}
+
+fn parse_report_format(value: &str) -> Option<report::ReportFormat> {
+    match value.to_lowercase().as_str() {
+        "json" => Some(report::ReportFormat::Json),
+        "yaml" | "yml" => Some(report::ReportFormat::Yaml),
+        "html" => Some(report::ReportFormat::Html),
+        "markdown" | "md" => Some(report::ReportFormat::Markdown),
+        _ => None,
+    }
+}
+
+fn is_yaml_path(path: &PathBuf) -> bool {
+    path.extension()
+        .and_then(|value| value.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml"))
+}
