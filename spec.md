@@ -2,7 +2,8 @@
 
 **Version:** 0.1 (Draft)  
 **Date:** 2026-07-16  
-**Prepared by:** Email Connectivity Checker project team  
+**Prepared by:** Mariana Mota  
+**License:** Mariana Mota (MIT)  
 **Codename:** ECC  
 **Purpose:** Define the requirements for a cross-platform diagnostic tool inspired by Microsoft Remote Connectivity Analyzer (MRCA), with parity for Exchange and extensibility to other Microsoft communication workloads.
 
