@@ -15,6 +15,48 @@ pub const DEFAULT_DNSBL_PROVIDERS: &[&str] = &[
     "cbl.abuseat.org",
     "b.barracudacentral.org",
     "bl.spamcop.net",
+    "dnsbl.sorbs.net",
+    "spam.dnsbl.sorbs.net",
+    "web.dnsbl.sorbs.net",
+    "dnsbl-1.uceprotect.net",
+    "dnsbl-2.uceprotect.net",
+    "dnsbl-3.uceprotect.net",
+    "bl.mailspike.net",
+    "bl.blocklist.de",
+    "bl.scientificspam.net",
+    "bl.fmb.la",
+    "bl.suomispam.net",
+    "bl.konstant.no",
+    "bl.spameatingmonkey.net",
+    "backscatter.spameatingmonkey.net",
+    "all.s5h.net",
+    "multi.surbl.org",
+    "multi.uribl.com",
+    "psbl.surriel.com",
+    "dnsbl.spfbl.net",
+    "ix.dnsbl.manitu.net",
+    "dnsbl.dronebl.org",
+    "dnsrbl.org",
+    "pofon.foobar.hu",
+    "spamrbl.imp.ch",
+    "wormrbl.imp.ch",
+    "rbl.interserver.net",
+    "rbl.megarbl.net",
+    "rbl.realtimeblacklist.com",
+    "dnsbl.madavi.de",
+    "dnsbl.kempt.net",
+    "0spam.fusionzero.com",
+    "truncate.gbudb.net",
+    "dnsbl.rv-soft.info",
+    "dnsbl.rymsho.ru",
+    "dnsbl.isx.fr",
+    "hostkarma.junkemailfilter.com",
+    "dnsbl.justspam.org",
+    "dnsrbl.swinog.ch",
+    "st.technovision.dk",
+    "dnsbl.tornevall.org",
+    "rbl2.triumf.ca",
+    "dnsbl.inps.de",
 ];
 
 #[derive(Debug, Clone)]
@@ -161,7 +203,11 @@ pub async fn query(
     let dns_result = resolve(dns_req).await;
     let attempts = dns_result.attempts.clone();
     let listed = dns_result.query_status == QueryStatus::Success && !dns_result.raw_txt.is_empty();
-    let ttl = dns_result.ttl.or(Some(if listed { 900 } else { 300 }));
+    let ttl = if matches!(dns_result.query_status, QueryStatus::Success) {
+        dns_result.ttl.or(Some(if listed { 3600 } else { 900 }))
+    } else {
+        dns_result.ttl.or(Some(900))
+    };
 
     let category = category_from_provider(provider);
     let cached_record = DnsblCachedRecord {

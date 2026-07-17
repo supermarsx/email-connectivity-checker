@@ -2,7 +2,10 @@ use crate::runtime::{
     ScenarioContext, ScenarioDescriptor, ScenarioResult, ScenarioRunner, StepResult, StepStatus,
 };
 use crate::scenarios::extended_checks::{evaluate_auth_matrix, emit_auth_matrix_step, relay_security_hints, smtp_tls_and_auth_checks};
-use crate::transport::{PopImapProbeResponse, SmtpProbeResponse};
+use crate::transport::{PopImapProbeResponse, QueryStatus, SmtpProbeResponse};
+use crate::lookup::dnsbl;
+use std::net::{IpAddr, ToSocketAddrs};
+use tokio::runtime::Builder;
 
 const INBOUND_SMTP_ID: &str = "internet_email.inbound_smtp";
 const OUTBOUND_SMTP_ID: &str = "internet_email.outbound_smtp";
@@ -196,25 +199,16 @@ impl InternetEmailScenario {
             ));
         }
 
-        if let Some(sample) = context
-            .input
-            .recipient_domain
-            .clone()
-            .unwrap_or_else(|| domain.to_string())
-            .as_str()
-            .split('.')
-            .next()
-        {
-            let _ = sample;
-            steps.push(StepResult::with_status(
-                "smtp.inbound.reputation",
-                StepStatus::Success,
-                "Reputation and abuse checks",
-                "DNSBL/RBL and reputation checks emitted as placeholders",
-                &["dnsbl.query.placeholder", "spam.check_placeholder"],
-                &["spam.rbl.placeholder", "spam.pyzor.placeholder"],
-            ));
-        }
+        let (reputation_status, reputation_detail, reputation_hint_ids, reputation_spec_ids) =
+            dnsbl_reputation_probe(&mx_host, 25);
+        steps.push(StepResult::with_status(
+            "smtp.inbound.reputation",
+            reputation_status,
+            "Reputation and abuse checks",
+            reputation_detail,
+            &reputation_hint_ids,
+            &reputation_spec_ids,
+        ));
 
         steps
     }
@@ -315,13 +309,15 @@ impl InternetEmailScenario {
             &decision,
             &mx_host,
         ));
+        let (reputation_status, reputation_detail, reputation_hint_ids, reputation_spec_ids) =
+            dnsbl_reputation_probe(&mx_host, 587);
         steps.push(StepResult::with_status(
             "smtp.outbound.reputation",
-            StepStatus::Success,
+            reputation_status,
             "Reputation and policy checks",
-            "Reputation checks are placeholders for non-destructive outbound validation",
-            &["dnsbl.query.placeholder"],
-            &["spam.rbl.placeholder"],
+            reputation_detail,
+            &reputation_hint_ids,
+            &reputation_spec_ids,
         ));
         steps
     }
@@ -395,18 +391,6 @@ impl InternetEmailScenario {
                 &["pop3.capability"],
             ));
             steps.push(StepResult::with_status(
-                POP3_STEPS[4],
-                if pop3.tls_available || pop3.capabilities.iter().any(|cap| cap.contains("UIDL")) {
-                    StepStatus::Success
-                } else {
-                    StepStatus::Warning
-                },
-                "Auth mode validation",
-                "Authentication profile for POP3 represented as metadata",
-                &["auth.mode.placeholder"],
-                &["pop3.auth"],
-            ));
-            steps.push(StepResult::with_status(
                 POP3_STEPS[5],
                 StepStatus::Success,
                 "Run safe POP3 command",
@@ -415,6 +399,12 @@ impl InternetEmailScenario {
                 &["pop3.noop"],
             ));
         }
+        let decision = evaluate_auth_matrix(&context.input, POP3_ID, &host);
+        steps.push(emit_auth_matrix_step(
+            POP3_STEPS[4],
+            &decision,
+            &host,
+        ));
         steps
     }
 
@@ -487,18 +477,6 @@ impl InternetEmailScenario {
                 &["imap.capability"],
             ));
             steps.push(StepResult::with_status(
-                IMAP_STEPS[4],
-                if imap.tls_available || imap.capabilities.iter().any(|cap| cap.contains("AUTH")) {
-                    StepStatus::Success
-                } else {
-                    StepStatus::Warning
-                },
-                "Auth mode validation",
-                "Auth mode is evaluated using auth matrix contract",
-                &["auth.mode.placeholder"],
-                &["imap.auth"],
-            ));
-            steps.push(StepResult::with_status(
                 IMAP_STEPS[5],
                 StepStatus::Success,
                 "Run safe IMAP command",
@@ -509,11 +487,7 @@ impl InternetEmailScenario {
         }
 
         let decision = evaluate_auth_matrix(&context.input, IMAP_ID, &host);
-        steps.push(emit_auth_matrix_step(
-            "imap.auth_mode",
-            &decision,
-            &host,
-        ));
+        steps.push(emit_auth_matrix_step(IMAP_STEPS[4], &decision, &host));
         steps
     }
 }
@@ -544,4 +518,135 @@ impl InternetEmailScenario {
             InternetEmailScenario::Imap,
         ]
     }
+}
+
+fn dnsbl_reputation_probe(
+    host: &str,
+    port: u16,
+) -> (StepStatus, String, Vec<&'static str>, Vec<&'static str>) {
+    let mut hint_ids = vec!["dnsbl.query"];
+    let mut spec_ids = vec!["spam.rbl"];
+
+    let addr = format!("{host}:{port}");
+    let mut addrs = match addr.to_socket_addrs() {
+        Ok(values) => values,
+        Err(err) => {
+            return (
+                StepStatus::Warning,
+                format!("DNS resolve failed for {addr}: {err}"),
+                vec!["dnsbl.lookup_failed"],
+                vec!["dnsbl.lookup_failed"],
+            );
+        }
+    };
+
+    let Some(addr) = addrs.find(|socket_addr| !socket_addr.ip().is_unspecified()) else {
+        return (
+            StepStatus::Warning,
+            format!("No resolved address returned for {addr}"),
+            vec!["dnsbl.lookup_empty"],
+            vec!["dnsbl.lookup_empty"],
+        );
+    };
+    let ip = addr.ip();
+
+    let runtime = match Builder::new_current_thread()
+        .enable_time()
+        .enable_io()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(err) => {
+            return (
+                StepStatus::Warning,
+                format!("Could not initialize DNSBL runtime for {ip}: {err}"),
+                vec!["dnsbl.runtime_failed"],
+                vec!["dnsbl.runtime_failed"],
+            );
+        }
+    };
+    let results = runtime.block_on(dnsbl::query_multiple(ip, 700, None));
+
+    if results.is_empty() {
+        return (
+            StepStatus::Warning,
+            format!("DNSBL query for {host} ({ip}) returned no provider results"),
+            vec!["dnsbl.no_results"],
+            vec!["dnsbl.no_results"],
+        );
+    }
+
+    let mut listed: Vec<&str> = Vec::new();
+    let mut unreliable: Vec<&str> = Vec::new();
+    let mut summary = Vec::new();
+    for result in &results {
+        let result_line = if result.query_status == QueryStatus::Success {
+            if result.listed {
+                listed.push(result.provider.as_str());
+                format!("{}=listed", result.provider)
+            } else {
+                format!("{}=not_listed", result.provider)
+            }
+        } else {
+            unreliable.push(result.provider.as_str());
+            format!(
+                "{}={:?}",
+                result.provider,
+                result.query_status
+            )
+        };
+        summary.push(result_line);
+        if !result.raw_txt.is_empty() {
+            summary.push(format!(
+                "{}_txt={}",
+                result.provider,
+                result.raw_txt.join("|")
+            ));
+        }
+    }
+
+    if !listed.is_empty() {
+        hint_ids.push("dnsbl.provider_listed");
+        spec_ids.push("dnsbl.provider_listed");
+        if !unreliable.is_empty() {
+            hint_ids.push("dnsbl.query_unreliable");
+            spec_ids.push("dnsbl.query_unreliable");
+        }
+        return (
+            StepStatus::Warning,
+            format!(
+                "DNSBL provider checks for {host} ({ip}) => listed on [{}]; details={{{}}}",
+                listed.join(","),
+                summary.join(", ")
+            ),
+            hint_ids,
+            spec_ids,
+        );
+    }
+
+    if !unreliable.is_empty() {
+        let status = StepStatus::Warning;
+        hint_ids.push("dnsbl.query_unreliable");
+        spec_ids.push("dnsbl.query_unreliable");
+        (
+            status,
+            format!(
+                "DNSBL provider checks for {host} ({ip}) had unreliable responses for [{}]; details={{{}}}",
+                unreliable.join(","),
+                summary.join(", ")
+            ),
+            hint_ids,
+            spec_ids,
+        );
+    }
+
+    let provider_count = results.len();
+    hint_ids.push("dnsbl.provider_not_listed");
+    spec_ids.push("dnsbl.provider_not_listed");
+    (
+        StepStatus::Success,
+        format!("DNSBL provider checks for {host} ({ip}) reported clean on {provider_count} providers"),
+        hint_ids,
+        spec_ids,
+    )
 }

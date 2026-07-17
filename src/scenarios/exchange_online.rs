@@ -239,11 +239,6 @@ impl ExchangeOnlineScenario {
 
     fn run_activesync(&self, context: &ScenarioContext) -> Vec<StepResult> {
         let transport = &context.transport;
-        let domain = context
-            .input
-            .domain_hint()
-            .unwrap_or("example.invalid")
-            .to_string();
         let endpoint = context
             .input
             .activesync_url
@@ -338,14 +333,46 @@ impl ExchangeOnlineScenario {
             )),
         }
 
-        steps.push(StepResult::with_status(
-            ACTIVESYNC_STEPS[5],
-            StepStatus::Success,
-            "Validate folder sync/profile probe",
-            "Non-destructive sync path check is environment-specific and deferred",
-            &["activesync.folder_sync_stub"],
-            &["activesync.folder_sync"],
-        ));
+        match transport.http_post(&endpoint, "<?xml version=\"1.0\"?><FolderSync><SyncKey>0</SyncKey></FolderSync>") {
+            Ok(folder_body) if folder_body.len() > 0 => {
+                let lower = folder_body.to_ascii_lowercase();
+                if lower.contains("foldersync") || lower.contains("synckey") || lower.contains("status") {
+                    steps.push(StepResult::with_status(
+                        ACTIVESYNC_STEPS[5],
+                        StepStatus::Success,
+                        "Validate folder hierarchy/profile probe",
+                        "FolderSync response contained expected hierarchy metadata",
+                        &["activesync.folder_sync"],
+                        &["activesync.folder_sync"],
+                    ));
+                } else {
+                    steps.push(StepResult::with_status(
+                        ACTIVESYNC_STEPS[5],
+                        StepStatus::Warning,
+                        "Validate folder hierarchy/profile probe",
+                        "FolderSync response received, but expected hierarchy metadata is not clearly present",
+                        &["activesync.folder_sync.marker_missing"],
+                        &["activesync.folder_sync"],
+                    ));
+                }
+            }
+            Ok(_) => steps.push(StepResult::with_status(
+                ACTIVESYNC_STEPS[5],
+                StepStatus::Warning,
+                "Validate folder hierarchy/profile probe",
+                "FolderSync probe returned empty response body",
+                &["activesync.folder_sync.empty"],
+                &["activesync.folder_sync"],
+            )),
+            Err(err) => steps.push(StepResult::with_status(
+                ACTIVESYNC_STEPS[5],
+                StepStatus::Warning,
+                "Validate folder hierarchy/profile probe",
+                format!("FolderSync probe failed: {err}"),
+                &["activesync.folder_sync.fail"],
+                &["activesync.folder_sync"],
+            )),
+        };
 
         if context.input.mobile_client {
             steps.push(StepResult::with_status(
@@ -368,12 +395,73 @@ impl ExchangeOnlineScenario {
         }
 
         if context.input.hybrid {
+            let mut candidate_hosts: Vec<&str> = Vec::new();
+            if let Some(rpc_url) = context.input.rpc_url.as_deref() {
+                candidate_hosts.push(rpc_url);
+            }
+            if let Some(mapi_url) = context.input.mapi_url.as_deref() {
+                if candidate_hosts.iter().all(|existing| existing != &mapi_url) {
+                    candidate_hosts.push(mapi_url);
+                }
+            }
+            if candidate_hosts.is_empty() {
+                candidate_hosts.push("https://outlook.office365.com/rpc/rpcproxy.dll");
+                candidate_hosts.push("https://outlook.office365.com/mapi/emsmdb");
+            }
+
+            let mut reachable_count = 0usize;
+            let mut observed_hosts = Vec::new();
+            let mut fail_count = 0usize;
+            for endpoint in candidate_hosts {
+                if let Some(host) = extract_host_from_url(endpoint) {
+                    observed_hosts.push(host.to_string());
+                    match transport.probe_tcp_tls(host, 443) {
+                        Ok(probe) if probe.reachable => {
+                            reachable_count += 1;
+                        }
+                        Ok(_) => {
+                            fail_count += 1;
+                        }
+                        Err(_) => {
+                            fail_count += 1;
+                        }
+                    }
+                } else {
+                    observed_hosts.push(endpoint.to_string());
+                    fail_count += 1;
+                }
+            }
+
+            let status = if reachable_count == 0 {
+                StepStatus::Fail
+            } else if fail_count > 0 {
+                StepStatus::Warning
+            } else {
+                StepStatus::Success
+            };
+            let detail = if status == StepStatus::Fail {
+                format!(
+                    "Hybrid endpoints were not reachable: {}",
+                    observed_hosts.join(", ")
+                )
+            } else if status == StepStatus::Warning {
+                format!(
+                    "Hybrid transport partially reachable: {} reachable via {} host(s)",
+                    reachable_count,
+                    observed_hosts.join(", ")
+                )
+            } else {
+                format!(
+                    "Hybrid transport route probes reachable for {} host(s)",
+                    reachable_count
+                )
+            };
             steps.push(StepResult::with_status(
                 "exchange.activesync.hybrid_route",
-                StepStatus::Warning,
+                status,
                 "Hybrid route validation",
-                "Hybrid flow requested; endpoint selection remains stubbed to avoid non-destructive probing",
-                &["auth.matrix.hybrid_enabled"],
+                detail,
+                &["auth.matrix.hybrid_enabled", "exchange.hybrid.matrix"],
                 &["exchange.hybrid.matrix"],
             ));
         }
@@ -436,63 +524,151 @@ impl ExchangeOnlineScenario {
             return steps;
         }
 
-        match transport.http_post(&endpoint, "<soapenv:Envelope/>") {
-            Ok(body) if body.contains("Response") || body.is_empty() => steps.push(StepResult::with_status(
-                EWS_STEPS[3],
-                StepStatus::Success,
-                "Run lightweight sync probe",
-                "SOAP probe returned payload",
-                &["ews.sync.ok"],
-                &["ews.sync"],
-            )),
-            Ok(body) => steps.push(StepResult::with_status(
-                EWS_STEPS[3],
-                StepStatus::Warning,
-                "Run lightweight sync probe",
-                format!("SOAP probe returned {} bytes", body.len()),
-                &["ews.sync.unusual"],
-                &["ews.sync"],
-            )),
-            Err(err) => steps.push(StepResult::with_status(
-                EWS_STEPS[3],
-                StepStatus::Fail,
-                "Run lightweight sync probe",
-                format!("sync probe failed: {err}"),
-                &["ews.sync.fail"],
-                &["ews.sync"],
-            )),
-        }
+        let sync_body = match transport.http_post(&endpoint, "<soapenv:Envelope/>") {
+            Ok(body) => {
+                let marker = body.to_ascii_lowercase();
+                if body.contains("Response") {
+                    steps.push(StepResult::with_status(
+                        EWS_STEPS[3],
+                        StepStatus::Success,
+                        "Run lightweight sync probe",
+                        format!("SOAP response returned {} bytes", body.len()),
+                        &["ews.sync.ok"],
+                        &["ews.sync"],
+                    ));
+                } else if body.is_empty() {
+                    steps.push(StepResult::with_status(
+                        EWS_STEPS[3],
+                        StepStatus::Warning,
+                        "Run lightweight sync probe",
+                        "SOAP response was empty",
+                        &["ews.sync.empty"],
+                        &["ews.sync"],
+                    ));
+                } else {
+                    steps.push(StepResult::with_status(
+                        EWS_STEPS[3],
+                        StepStatus::Warning,
+                        "Run lightweight sync probe",
+                        format!("SOAP probe returned {} bytes without response marker", body.len()),
+                        &["ews.sync.unusual"],
+                        &["ews.sync"],
+                    ));
+                }
+                Some(marker)
+            }
+            Err(err) => {
+                steps.push(StepResult::with_status(
+                    EWS_STEPS[3],
+                    StepStatus::Fail,
+                    "Run lightweight sync probe",
+                    format!("sync probe failed: {err}"),
+                    &["ews.sync.fail"],
+                    &["ews.sync"],
+                ));
+                None
+            }
+        };
+
+        let notifications_supported = sync_body
+            .as_ref()
+            .is_some_and(|payload| payload.contains("notification") || payload.contains("subscription"));
+        let availability_supported = sync_body
+            .as_ref()
+            .is_some_and(|payload| payload.contains("availability") || payload.contains("getuseravailability"));
+        let autoreply_supported = sync_body
+            .as_ref()
+            .is_some_and(|payload| payload.contains("autorespond") || payload.contains("oof"));
+        let impersonation_supported = sync_body
+            .as_ref()
+            .is_some_and(|payload| payload.contains("impersonation"));
 
         steps.push(StepResult::with_status(
             EWS_STEPS[4],
-            StepStatus::Success,
+            if notifications_supported {
+                StepStatus::Success
+            } else {
+                StepStatus::Warning
+            },
             "Notification probe",
-            "Notification check queued as non-destructive placeholder",
-            &["ews.notification.placeholder"],
+            if sync_body.is_none() {
+                "Notification path not attempted: sync probe failed"
+            } else if notifications_supported {
+                "Notification metadata advertised in SOAP response"
+            } else {
+                "No explicit notification metadata in sync response; mailbox profile required"
+            },
+            if notifications_supported {
+                &["ews.notification.detected"]
+            } else {
+                &["ews.notification.not_detected"]
+            },
             &["ews.notification"],
         ));
         steps.push(StepResult::with_status(
             EWS_STEPS[5],
-            StepStatus::Success,
+            if availability_supported {
+                StepStatus::Success
+            } else {
+                StepStatus::Warning
+            },
             "Availability probe",
-            "Availability probe emitted as non-destructive metadata assertion",
-            &["ews.availability.placeholder"],
+            if sync_body.is_none() {
+                "Availability path not attempted: sync probe failed"
+            } else if availability_supported {
+                "Availability metadata advertised in SOAP response"
+            } else {
+                "No explicit availability metadata in sync response; confirm via mailbox-bound test"
+            },
+            if availability_supported {
+                &["ews.availability.detected"]
+            } else {
+                &["ews.availability.not_detected"]
+            },
             &["ews.availability"],
         ));
         steps.push(StepResult::with_status(
             EWS_STEPS[6],
-            StepStatus::Success,
+            if autoreply_supported {
+                StepStatus::Success
+            } else {
+                StepStatus::Warning
+            },
             "Automatic reply probe",
-            "Automatic-reply behavior check deferred to non-destructive placeholder",
-            &["ews.auto_reply.placeholder"],
+            if sync_body.is_none() {
+                "Automatic-reply path not attempted: sync probe failed"
+            } else if autoreply_supported {
+                "Automatic-reply metadata advertised in SOAP response"
+            } else {
+                "No explicit automatic-reply metadata in sync response; mailbox-bound test recommended"
+            },
+            if autoreply_supported {
+                &["ews.autoreply.detected"]
+            } else {
+                &["ews.autoreply.not_detected"]
+            },
             &["ews.autoreplies"],
         ));
         steps.push(StepResult::with_status(
             EWS_STEPS[7],
-            StepStatus::Success,
+            if impersonation_supported {
+                StepStatus::Success
+            } else {
+                StepStatus::Warning
+            },
             "Impersonation probe",
-            "Impersonation path is represented via policy-only assertion",
-            &["ews.impersonation.placeholder"],
+            if sync_body.is_none() {
+                "Impersonation path not attempted: sync probe failed"
+            } else if impersonation_supported {
+                "Impersonation metadata advertised in SOAP response"
+            } else {
+                "No explicit impersonation metadata in sync response; confirm via mailbox-bound role tests"
+            },
+            if impersonation_supported {
+                &["ews.impersonation.detected"]
+            } else {
+                &["ews.impersonation.not_detected"]
+            },
             &["ews.impersonation"],
         ));
 
@@ -572,24 +748,43 @@ impl ExchangeOnlineScenario {
         let auth = evaluate_auth_matrix(&context.input, OUTLOOK_ID, &format!("{rpc_endpoint}|{mapi_endpoint}"));
         steps.push(emit_auth_matrix_step(OUTLOOK_STEPS[3], &auth, "outlook"));
 
-        steps.push(match transport.http_get(&format!("{mapi_host}/health")) {
-            Ok(resp) => StepResult::with_status(
-                OUTLOOK_STEPS[4],
-                StepStatus::Success,
-                "Validate profile response and redirection behavior",
-                format!("profile response bytes={}", resp.len()),
-                &["outlook.session_placeholder"],
-                &["outlook.session"],
-            ),
-            Err(err) => StepResult::with_status(
-                OUTLOOK_STEPS[4],
-                StepStatus::Warning,
-                "Validate profile response and redirection behavior",
-                format!("endpoint probe failed: {err}"),
-                &["outlook.session.placeholder"],
-                &["outlook.session"],
-            ),
-        });
+        let mut session_details = Vec::new();
+        let mut session_hint_ids = vec!["outlook.session"];
+        let mut session_spec_ids = vec!["outlook.session"];
+        let mut session_status = StepStatus::Success;
+        let health_endpoints = [
+            format!("https://{mapi_host}/health"),
+            format!("https://{rpc_host}/health"),
+        ];
+        for health_endpoint in health_endpoints {
+            match transport.http_get(&health_endpoint) {
+                Ok(resp) => {
+                    session_details.push(format!(
+                        "{health_endpoint} responded with {} bytes",
+                        resp.len()
+                    ));
+                }
+                Err(err) => {
+                    session_status = StepStatus::Warning;
+                    session_details.push(format!(
+                        "{health_endpoint} probe failed: {err}"
+                    ));
+                    session_hint_ids.push("outlook.session.http_fail");
+                }
+            }
+        }
+        if session_status == StepStatus::Success {
+            session_hint_ids.push("outlook.session.http_ok");
+        }
+
+        steps.push(StepResult::with_status(
+            OUTLOOK_STEPS[4],
+            session_status,
+            "Validate profile response and redirection behavior",
+            session_details.join(" | "),
+            &session_hint_ids,
+            &session_spec_ids,
+        ));
 
         steps.push(StepResult::with_status(
             "exchange.outlook.redirect_behavior",

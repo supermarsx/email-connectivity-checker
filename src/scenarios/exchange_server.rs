@@ -139,7 +139,8 @@ impl ExchangeServerScenario {
 
         match transport.http_get(&endpoint) {
             Ok(payload) => {
-                if payload.to_ascii_lowercase().contains("autodiscover") {
+                let payload_lower = payload.to_ascii_lowercase();
+                if payload.trim_start().starts_with('<') && payload_lower.contains("autodiscover") {
                     steps.push(StepResult::with_status(
                         AUTODISCOVER_STEPS[2],
                         StepStatus::Success,
@@ -152,7 +153,7 @@ impl ExchangeServerScenario {
                         AUTODISCOVER_STEPS[3],
                         StepStatus::Success,
                         "Parse Autodiscover payload",
-                        "Autodiscover XML payload parseable placeholder",
+                        "Autodiscover payload is XML-like and contains discovery marker",
                         &["autodiscover.payload.parse"],
                         &["autodiscover.payload"],
                     ));
@@ -387,69 +388,132 @@ impl ExchangeServerScenario {
         let decision = evaluate_auth_matrix(&context.input, EWS_ID, &endpoint);
         steps.push(emit_auth_matrix_step(EWS_STEPS[2], &decision, &endpoint));
 
-        match transport.http_post(&endpoint, "<soap:Envelope>ServerTest</soap:Envelope>") {
-            Ok(body) if !body.is_empty() => steps.push(StepResult::with_status(
-                EWS_STEPS[3],
-                StepStatus::Success,
-                "Run lightweight sync probe",
-                format!("SOAP response bytes={}", body.len()),
-                &["ews.sync.ok"],
-                &["ews.sync"],
-            )),
-            Ok(_) => steps.push(StepResult::with_status(
-                EWS_STEPS[3],
-                StepStatus::Warning,
-                "Run lightweight sync probe",
-                "Empty response from sync probe",
-                &["ews.sync.empty"],
-                &["ews.sync"],
-            )),
-            Err(err) => steps.push(StepResult::with_status(
-                EWS_STEPS[3],
-                StepStatus::Fail,
-                "Run lightweight sync probe",
-                format!("EWS SOAP call failed: {err}"),
-                &["ews.sync.fail"],
-                &["ews.sync"],
-            )),
-        }
+        let sync_body = match transport.http_post(&endpoint, "<soap:Envelope>ServerTest</soap:Envelope>") {
+            Ok(body) => {
+                let marker = body.to_ascii_lowercase();
+                if body.is_empty() {
+                    steps.push(StepResult::with_status(
+                        EWS_STEPS[3],
+                        StepStatus::Warning,
+                        "Run lightweight sync probe",
+                        "Empty response from sync probe",
+                        &["ews.sync.empty"],
+                        &["ews.sync"],
+                    ));
+                } else {
+                    steps.push(StepResult::with_status(
+                        EWS_STEPS[3],
+                        StepStatus::Success,
+                        "Run lightweight sync probe",
+                        format!("SOAP response bytes={}", body.len()),
+                        &["ews.sync.ok"],
+                        &["ews.sync"],
+                    ));
+                }
+                Some(marker)
+            }
+            Err(err) => {
+                steps.push(StepResult::with_status(
+                    EWS_STEPS[3],
+                    StepStatus::Fail,
+                    "Run lightweight sync probe",
+                    format!("EWS SOAP call failed: {err}"),
+                    &["ews.sync.fail"],
+                    &["ews.sync"],
+                ));
+                None
+            }
+        };
+
+        let notifications_supported = sync_body
+            .as_ref()
+            .is_some_and(|payload| payload.contains("notification") || payload.contains("subscription"));
+        let availability_supported = sync_body
+            .as_ref()
+            .is_some_and(|payload| payload.contains("availability") || payload.contains("getuseravailability"));
+        let autoreply_supported = sync_body
+            .as_ref()
+            .is_some_and(|payload| payload.contains("autorespond") || payload.contains("oof"));
+        let impersonation_supported = sync_body
+            .as_ref()
+            .is_some_and(|payload| payload.contains("impersonation"));
 
         steps.push(StepResult::with_status(
             EWS_STEPS[4],
-            StepStatus::Success,
+            if notifications_supported { StepStatus::Success } else { StepStatus::Warning },
             "Notification probe",
-            "Notifications path requires user mailbox and is placeholder",
-            &["ews.notification.placeholder"],
+            if sync_body.is_none() {
+                "Notifications path not attempted: sync probe failed"
+            } else if notifications_supported {
+                "Notification metadata advertised in SOAP response"
+            } else {
+                "No explicit notification metadata in sync response; requires user mailbox flow"
+            },
+            if notifications_supported {
+                &["ews.notification.detected"]
+            } else {
+                &["ews.notification.not_detected"]
+            },
             &["ews.notification"],
         ));
         steps.push(StepResult::with_status(
             EWS_STEPS[5],
-            StepStatus::Success,
+            if availability_supported { StepStatus::Success } else { StepStatus::Warning },
             "Availability probe",
-            "Availability endpoint is validated through non-mutating metadata path",
-            &["ews.availability.placeholder"],
+            if sync_body.is_none() {
+                "Availability path not attempted: sync probe failed"
+            } else if availability_supported {
+                "Availability metadata advertised in SOAP response"
+            } else {
+                "No explicit availability metadata in sync response; requires user mailbox flow"
+            },
+            if availability_supported {
+                &["ews.availability.detected"]
+            } else {
+                &["ews.availability.not_detected"]
+            },
             &["ews.availability"],
         ));
         steps.push(StepResult::with_status(
             EWS_STEPS[6],
-            StepStatus::Success,
+            if autoreply_supported { StepStatus::Success } else { StepStatus::Warning },
             "Automatic reply probe",
-            "Automatic reply probe is represented by metadata-only check",
-            &["ews.autoreply.placeholder"],
+            if sync_body.is_none() {
+                "Automatic reply path not attempted: sync probe failed"
+            } else if autoreply_supported {
+                "Automatic-reply metadata advertised in SOAP response"
+            } else {
+                "No explicit automatic-reply metadata in sync response; requires user mailbox flow"
+            },
+            if autoreply_supported {
+                &["ews.autoreply.detected"]
+            } else {
+                &["ews.autoreply.not_detected"]
+            },
             &["ews.autoreplies"],
         ));
         steps.push(StepResult::with_status(
             EWS_STEPS[7],
-            StepStatus::Success,
+            if impersonation_supported { StepStatus::Success } else { StepStatus::Warning },
             "Impersonation probe",
-            "Impersonation path is represented by policy assertion",
-            &["ews.impersonation.placeholder"],
+            if sync_body.is_none() {
+                "Impersonation path not attempted: sync probe failed"
+            } else if impersonation_supported {
+                "Impersonation metadata advertised in SOAP response"
+            } else {
+                "No explicit impersonation metadata in sync response; requires user mailbox flow"
+            },
+            if impersonation_supported {
+                &["ews.impersonation.detected"]
+            } else {
+                &["ews.impersonation.not_detected"]
+            },
             &["ews.impersonation"],
         ));
 
         if !context.input.auth_profile.allow_app_only {
             steps.push(StepResult::with_status(
-                "exchange.server.ews.service_account_placeholder",
+                "exchange.server.ews.service_account",
                 StepStatus::Warning,
                 "Service account flow",
                 "Service account app-only flow not enabled in profile",
@@ -483,7 +547,7 @@ impl ExchangeServerScenario {
             OUTLOOK_STEPS[0],
             StepStatus::Success,
             "Discover Exchange profile",
-            "Using server-aware profile discovery placeholders",
+            "Server profile discovery uses configured on-prem endpoints",
             &["outlook.discover"],
             &["outlook.discover"],
         ));
@@ -534,12 +598,36 @@ impl ExchangeServerScenario {
             &host,
         ));
 
+        let mut session_details = Vec::new();
+        let mut session_hints = vec!["outlook.redirect"];
+        let mut session_status = StepStatus::Success;
+
+        match transport.http_get(&rpc_endpoint) {
+            Ok(resp) => session_details.push(format!("rpc profile endpoint returned {} bytes", resp.len())),
+            Err(err) => {
+                session_status = StepStatus::Warning;
+                session_hints.push("outlook.redirect.http_fail");
+                session_details.push(format!("rpc profile endpoint probe failed: {err}"));
+            }
+        }
+        match transport.http_get(&mapi_endpoint) {
+            Ok(resp) => session_details.push(format!("mapi profile endpoint returned {} bytes", resp.len())),
+            Err(err) => {
+                session_status = StepStatus::Warning;
+                session_hints.push("outlook.redirect.http_fail");
+                session_details.push(format!("mapi profile endpoint probe failed: {err}"));
+            }
+        }
+        if session_status == StepStatus::Success {
+            session_hints.push("outlook.redirect.http_ok");
+        }
+
         steps.push(StepResult::with_status(
             OUTLOOK_STEPS[4],
-            StepStatus::Success,
+            session_status,
             "Validate profile response and redirection behavior",
-            "On-prem profile and redirect checks are represented as metadata assertions",
-            &["outlook.redirect.placeholder"],
+            session_details.join(" | "),
+            &session_hints,
             &["outlook.redirect"],
         ));
 
