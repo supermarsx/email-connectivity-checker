@@ -1,5 +1,6 @@
 use crate::runtime::{
-    ScenarioContext, ScenarioDescriptor, ScenarioResult, ScenarioRunner, StepResult, StepStatus,
+    ScenarioContext, ScenarioDescriptor, ScenarioResult, ScenarioRunner, ScenarioTransport, StepResult,
+    StepStatus,
 };
 use crate::scenarios::extended_checks::{evaluate_auth_matrix, emit_auth_matrix_step, relay_security_hints, smtp_tls_and_auth_checks};
 use crate::transport::{PopImapProbeResponse, QueryStatus, SmtpProbeResponse};
@@ -18,6 +19,8 @@ const INBOUND_SMTP_STEPS: &[&str] = &[
     "smtp.inbound.greeting",
     "smtp.inbound.ehlo",
     "smtp.inbound.tls_policy",
+    "smtp.inbound.dane_tlsa",
+    "smtp.inbound.mta_sts",
     "smtp.inbound.sender_id_check",
     "smtp.inbound.security_checks",
 ];
@@ -27,6 +30,8 @@ const OUTBOUND_SMTP_STEPS: &[&str] = &[
     "smtp.outbound.connect",
     "smtp.outbound.ehlo",
     "smtp.outbound.tls_policy",
+    "smtp.outbound.dane_tlsa",
+    "smtp.outbound.mta_sts",
     "smtp.outbound.open_relay_check",
     "smtp.outbound.auth_mode",
 ];
@@ -169,8 +174,19 @@ impl InternetEmailScenario {
             ));
             let security = smtp_tls_and_auth_checks(INBOUND_SMTP_STEPS[4], probe);
             steps.push(security);
-            steps.push(StepResult::with_status(
+            steps.push(evaluate_dane_tlsa(
                 INBOUND_SMTP_STEPS[5],
+                transport,
+                &domain,
+                25,
+            ));
+            steps.push(check_mta_sts_policy(
+                INBOUND_SMTP_STEPS[6],
+                transport,
+                &domain,
+            ));
+            steps.push(StepResult::with_status(
+                INBOUND_SMTP_STEPS[7],
                 if probe.capabilities.iter().any(|cap| cap.contains("SPF")) {
                     StepStatus::Success
                 } else {
@@ -190,7 +206,7 @@ impl InternetEmailScenario {
             );
             let security_status = status;
             steps.push(StepResult::with_status(
-                INBOUND_SMTP_STEPS[6],
+                INBOUND_SMTP_STEPS[8],
                 security_status,
                 "SMTP relay and security controls",
                 "Relay/open policy checks completed in advisory mode",
@@ -286,6 +302,17 @@ impl InternetEmailScenario {
                 &["smtp.tls.min_protocol"],
                 &["smtp.tls.min_protocol"],
             ));
+            steps.push(evaluate_dane_tlsa(
+                OUTBOUND_SMTP_STEPS[4],
+                transport,
+                &domain,
+                587,
+            ));
+            steps.push(check_mta_sts_policy(
+                OUTBOUND_SMTP_STEPS[5],
+                transport,
+                &domain,
+            ));
             let (status, hint_ids, spec_ids) = relay_security_hints(
                 false,
                 false,
@@ -294,7 +321,7 @@ impl InternetEmailScenario {
                 context.input.auth_profile.allow_basic,
             );
             steps.push(StepResult::with_status(
-                OUTBOUND_SMTP_STEPS[4],
+                OUTBOUND_SMTP_STEPS[6],
                 status,
                 "Open relay and submission control checks",
                 format!("auth_mechanisms={:?}", probe.auth_mechanisms),
@@ -305,7 +332,7 @@ impl InternetEmailScenario {
 
         let decision = evaluate_auth_matrix(&context.input, OUTBOUND_SMTP_ID, &mx_host);
         steps.push(emit_auth_matrix_step(
-            OUTBOUND_SMTP_STEPS[5],
+            OUTBOUND_SMTP_STEPS[7],
             &decision,
             &mx_host,
         ));
@@ -390,6 +417,14 @@ impl InternetEmailScenario {
                 &["pop3.capability"],
                 &["pop3.capability"],
             ));
+        }
+        let decision = evaluate_auth_matrix(&context.input, POP3_ID, &host);
+        steps.push(emit_auth_matrix_step(
+            POP3_STEPS[4],
+            &decision,
+            &host,
+        ));
+        if probe.is_some() {
             steps.push(StepResult::with_status(
                 POP3_STEPS[5],
                 StepStatus::Success,
@@ -399,12 +434,6 @@ impl InternetEmailScenario {
                 &["pop3.noop"],
             ));
         }
-        let decision = evaluate_auth_matrix(&context.input, POP3_ID, &host);
-        steps.push(emit_auth_matrix_step(
-            POP3_STEPS[4],
-            &decision,
-            &host,
-        ));
         steps
     }
 
@@ -476,6 +505,11 @@ impl InternetEmailScenario {
                 &["imap.capability"],
                 &["imap.capability"],
             ));
+        }
+
+        let decision = evaluate_auth_matrix(&context.input, IMAP_ID, &host);
+        steps.push(emit_auth_matrix_step(IMAP_STEPS[4], &decision, &host));
+        if probe.is_some() {
             steps.push(StepResult::with_status(
                 IMAP_STEPS[5],
                 StepStatus::Success,
@@ -485,9 +519,6 @@ impl InternetEmailScenario {
                 &["imap.noop"],
             ));
         }
-
-        let decision = evaluate_auth_matrix(&context.input, IMAP_ID, &host);
-        steps.push(emit_auth_matrix_step(IMAP_STEPS[4], &decision, &host));
         steps
     }
 }
@@ -649,4 +680,346 @@ fn dnsbl_reputation_probe(
         hint_ids,
         spec_ids,
     )
+}
+
+#[derive(Debug)]
+struct TlsaRecord {
+    cert_usage: u8,
+    selector: u8,
+    matching_type: u8,
+    hash_data: String,
+}
+
+fn evaluate_dane_tlsa(
+    step_id: &'static str,
+    transport: &ScenarioTransport,
+    domain: &str,
+    port: u16,
+) -> StepResult {
+    let domain = normalize_lookup_domain(domain);
+    let dns_name = format!("_{port}._tcp.{domain}");
+    let mut hint_ids = vec!["dane.tlsa"];
+    let mut spec_ids = vec!["dane.tlsa"];
+
+    let mut details = Vec::new();
+    let mut status = StepStatus::Success;
+    let mut invalid_records = 0u32;
+
+    let records = match transport.resolve_tlsa(&dns_name) {
+        Ok(values) => values,
+        Err(err) => {
+            return StepResult::with_status(
+                step_id,
+                StepStatus::Warning,
+                "DANE/TLSA lookup failed",
+                format!("Could not read TLSA records for {dns_name}: {err}"),
+                &["dane.tlsa"],
+                &["dane.tlsa"],
+            );
+        }
+    };
+
+    let mut parsed = Vec::new();
+    for value in records {
+        if let Some(record) = parse_tlsa_record(&value) {
+            parsed.push(record);
+        } else {
+            invalid_records = invalid_records.saturating_add(1);
+        }
+    }
+
+    details.push(format!("TLSA records discovered for {dns_name}: {}", parsed.len()));
+    if invalid_records > 0 {
+        status = status.worse(StepStatus::Warning);
+        hint_ids.push("dane.tlsa.invalid");
+        spec_ids.push("dane.tlsa.invalid");
+        details.push(format!("invalid_tlsa_records={invalid_records}"));
+    }
+
+    if parsed.is_empty() {
+        status = StepStatus::Warning;
+        hint_ids.push("dane.tlsa.missing");
+        spec_ids.push("dane.tlsa.missing");
+        details.push("no_tlsa_records_found".to_string());
+    } else {
+        let strict_count = parsed.iter().filter(|record| record.cert_usage >= 2).count();
+        let optional_count = parsed.len() - strict_count;
+        if strict_count > 0 {
+            hint_ids.push("dane.tlsa.strict");
+            spec_ids.push("dane.tlsa.strict");
+            details.push(format!("strict_records={strict_count}"));
+        } else {
+            status = status.worse(StepStatus::Warning);
+            hint_ids.push("dane.tlsa.optional_only");
+            spec_ids.push("dane.tlsa.optional_only");
+            details.push(format!("optional_records={optional_count}"));
+        }
+        details.push(format!(
+            "first_record={}-{}-{} {}",
+            parsed[0].cert_usage,
+            parsed[0].selector,
+            parsed[0].matching_type,
+            parsed[0].hash_data
+        ));
+    }
+
+    StepResult::with_status(
+        step_id,
+        status,
+        "DANE/TLSA lookup and parsing",
+        details.join("; "),
+        &hint_ids,
+        &spec_ids,
+    )
+}
+
+fn parse_tlsa_record(value: &str) -> Option<TlsaRecord> {
+    let cleaned = value.trim().trim_matches('"');
+    let parts = cleaned.split_whitespace().collect::<Vec<_>>();
+    if parts.len() < 4 {
+        return None;
+    }
+    let cert_usage = parts[0].parse::<u8>().ok()?;
+    let selector = parts[1].parse::<u8>().ok()?;
+    let matching_type = parts[2].parse::<u8>().ok()?;
+    let hash_data = parts[3..].join("");
+    if hash_data.is_empty() {
+        return None;
+    }
+    Some(TlsaRecord {
+        cert_usage,
+        selector,
+        matching_type,
+        hash_data,
+    })
+}
+
+#[derive(Debug)]
+struct MtaStsPolicy {
+    version: Option<String>,
+    mode: Option<String>,
+    max_age: Option<u64>,
+    mx: Vec<String>,
+}
+
+fn check_mta_sts_policy(
+    step_id: &'static str,
+    transport: &ScenarioTransport,
+    domain: &str,
+) -> StepResult {
+    let domain = normalize_lookup_domain(domain);
+    let policy_domain = format!("mta-sts.{domain}");
+    let dns_name = format!("_mta-sts.{domain}");
+
+    let mut status = StepStatus::Success;
+    let mut hint_ids = vec!["mtasts.policy"];
+    let mut spec_ids = vec!["mtasts.policy"];
+    let mut details = Vec::new();
+
+    let dns_records = match transport.resolve_txt(&dns_name) {
+        Ok(records) => records,
+        Err(err) => {
+            status = StepStatus::Warning;
+            hint_ids.push("mtasts.dns.missing");
+            spec_ids.push("mtasts.dns.missing");
+            details.push(format!("_mta-sts TXT lookup failed for {dns_name}: {err}"));
+            Vec::new()
+        }
+    };
+
+    if dns_records.is_empty() {
+        status = status.worse(StepStatus::Warning);
+        hint_ids.push("mtasts.dns.missing");
+        spec_ids.push("mtasts.dns.missing");
+        details.push("no _mta-sts TXT records found".to_string());
+    } else {
+        details.push(format!("_mta-sts TXT records: {}", dns_records.len()));
+        for record in dns_records.iter().take(1) {
+            if !record.trim().is_empty() {
+                details.push(format!("_mta-sts record: {}", record));
+            }
+        }
+    }
+
+    let policy_text = match transport.http_get(&format!(
+        "https://{policy_domain}/.well-known/mta-sts.txt"
+    )) {
+        Ok(text) => text,
+        Err(err) => {
+            status = status.worse(StepStatus::Warning);
+            hint_ids.push("mtasts.policy.fetch_failed");
+            spec_ids.push("mtasts.policy.fetch_failed");
+            details.push(format!("policy fetch failed for https://{policy_domain}/.well-known/mta-sts.txt: {err}"));
+            String::new()
+        }
+    };
+
+    if policy_text.is_empty() {
+        status = status.worse(StepStatus::Warning);
+        hint_ids.push("mtasts.policy.missing");
+        spec_ids.push("mtasts.policy.missing");
+        details.push("no policy body returned from mta-sts endpoint".to_string());
+        return StepResult::with_status(
+            step_id,
+            status,
+            "MTA-STS DNS/policy validation",
+            details.join("; "),
+            &hint_ids,
+            &spec_ids,
+        );
+    }
+
+    let (policy, parse_errors) = parse_mtasts_policy(&policy_text);
+    if let Some(policy) = policy {
+        details.push(format!(
+            "policy_version={}",
+            policy.version.clone().unwrap_or_else(|| "unknown".to_string())
+        ));
+        if let Some(mode) = policy.mode {
+            let mode = mode.to_ascii_lowercase();
+            details.push(format!("policy_mode={mode}"));
+            details.push(format!("mx_count={}", policy.mx.len()));
+            if let Some(max_age) = policy.max_age {
+                details.push(format!("max_age={max_age}"));
+                if max_age == 0 {
+                    status = status.worse(StepStatus::Warning);
+                    hint_ids.push("mtasts.policy.invalid_max_age");
+                    spec_ids.push("mtasts.policy.invalid_max_age");
+                }
+            } else {
+                status = status.worse(StepStatus::Warning);
+                hint_ids.push("mtasts.policy.missing_max_age");
+                spec_ids.push("mtasts.policy.missing_max_age");
+            }
+
+            match mode.as_str() {
+                "enforce" => {
+                    hint_ids.push("mtasts.policy.mode.enforce");
+                    spec_ids.push("mtasts.policy.mode.enforce");
+                }
+                "testing" => {
+                    status = status.worse(StepStatus::Warning);
+                    hint_ids.push("mtasts.policy.mode.testing");
+                    spec_ids.push("mtasts.policy.mode.testing");
+                }
+                "none" => {
+                    status = status.worse(StepStatus::Warning);
+                    hint_ids.push("mtasts.policy.mode.none");
+                    spec_ids.push("mtasts.policy.mode.none");
+                }
+                _ => {
+                    status = status.worse(StepStatus::Warning);
+                    hint_ids.push("mtasts.policy.mode.invalid");
+                    spec_ids.push("mtasts.policy.mode.invalid");
+                }
+            }
+        } else {
+            status = status.worse(StepStatus::Warning);
+            hint_ids.push("mtasts.policy.missing_mode");
+            spec_ids.push("mtasts.policy.missing_mode");
+        }
+        if policy.mx.is_empty() {
+            status = status.worse(StepStatus::Warning);
+            hint_ids.push("mtasts.policy.mx.missing");
+            spec_ids.push("mtasts.policy.mx.missing");
+        }
+    } else {
+        status = status.worse(StepStatus::Warning);
+        hint_ids.push("mtasts.policy.parse_failed");
+        spec_ids.push("mtasts.policy.parse_failed");
+    }
+
+    for err in parse_errors {
+        details.push(err);
+    }
+
+    StepResult::with_status(
+        step_id,
+        status,
+        "MTA-STS DNS/policy validation",
+        details.join("; "),
+        &hint_ids,
+        &spec_ids,
+    )
+}
+
+fn parse_mtasts_policy(raw: &str) -> (Option<MtaStsPolicy>, Vec<String>) {
+    let mut policy = MtaStsPolicy {
+        version: None,
+        mode: None,
+        max_age: None,
+        mx: Vec::new(),
+    };
+
+    let mut errors = Vec::new();
+    let mut parsed_any = false;
+    for line in raw.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once(':') else {
+            errors.push(format!("unparsed policy line: {line}"));
+            continue;
+        };
+        parsed_any = true;
+        let key = key.trim().to_ascii_lowercase();
+        let value = value.trim();
+        match key.as_str() {
+            "version" => {
+                if value.eq_ignore_ascii_case("STSv1") {
+                    policy.version = Some("STSv1".to_string());
+                } else {
+                    policy.version = Some(value.to_string());
+                    errors.push(format!("unsupported mta-sts version: {value}"));
+                }
+            }
+            "mode" => {
+                let normalized = value.to_ascii_lowercase();
+                if matches!(normalized.as_str(), "enforce" | "testing" | "none") {
+                    policy.mode = Some(normalized);
+                } else {
+                    policy.mode = Some(value.to_string());
+                    errors.push(format!("invalid mta-sts mode: {value}"));
+                }
+            }
+            "mx" => {
+                let values = value
+                    .split_whitespace()
+                    .filter(|item| !item.trim().is_empty())
+                    .map(std::string::ToString::to_string)
+                    .collect::<Vec<_>>();
+                if !values.is_empty() {
+                    policy.mx.extend(values);
+                }
+            }
+            "max_age" => match value.parse::<u64>() {
+                Ok(value) => policy.max_age = Some(value),
+                Err(_) => errors.push(format!("invalid mta-sts max_age: {value}")),
+            },
+            _ => {}
+        }
+    }
+
+    if !parsed_any {
+        errors.push("no parsable mta-sts directives in policy body".to_string());
+    }
+
+    if policy.version.is_none() {
+        errors.push("missing version".to_string());
+    }
+
+    if policy.mode.is_none() {
+        errors.push("missing mode".to_string());
+    }
+
+    if errors.is_empty() {
+        (Some(policy), errors)
+    } else {
+        (None, errors)
+    }
+}
+
+fn normalize_lookup_domain(value: &str) -> String {
+    value.trim().trim_end_matches('.').to_ascii_lowercase()
 }

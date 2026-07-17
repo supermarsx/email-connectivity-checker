@@ -1,4 +1,5 @@
 use hickory_resolver::TokioAsyncResolver;
+use hickory_resolver::proto::rr::RecordType;
 use hickory_resolver::config::{ResolverConfig, ResolverOpts};
 use hickory_resolver::error::ResolveError;
 use tokio::time::{timeout, Duration};
@@ -23,6 +24,7 @@ pub enum DnsRecordType {
     Cname,
     Mx,
     Txt,
+    Tlsa,
     Soa,
 }
 
@@ -149,6 +151,20 @@ pub async fn resolve(req: DnsResolveRequest) -> DnsResolveResult {
                             batch_raw.push(format!("MX:{value}"));
                         }
                     }
+                    DnsRecordType::Tlsa => {
+                        let lookup = resolver
+                            .lookup(req.name.as_str(), RecordType::TLSA)
+                            .await?;
+                        for record in lookup.iter() {
+                            let value = record.to_string();
+                            batch_records.push(ResolvedRecord {
+                                record_type: DnsRecordType::Tlsa,
+                                value: value.clone(),
+                                ttl: None,
+                            });
+                            batch_raw.push(format!("TLSA:{value}"));
+                        }
+                    }
                     DnsRecordType::Cname => {
                         let lookup = resolver.cname_lookup(req.name.as_str()).await?;
                         for record in lookup.iter() {
@@ -267,6 +283,7 @@ fn qtype_to_label(ty: DnsRecordType) -> &'static str {
         DnsRecordType::Cname => "CNAME",
         DnsRecordType::Mx => "MX",
         DnsRecordType::Txt => "TXT",
+        DnsRecordType::Tlsa => "TLSA",
         DnsRecordType::Soa => "SOA",
     }
 }

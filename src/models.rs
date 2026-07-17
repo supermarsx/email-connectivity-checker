@@ -324,7 +324,7 @@ impl StepRecord {
         Self {
             step_id: step_id.clone(),
             sequence,
-            name: "placeholder-step".to_string(),
+            name: step_id.clone(),
             state,
             status,
             started_at: None,

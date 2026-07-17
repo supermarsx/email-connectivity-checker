@@ -697,6 +697,14 @@ impl ScenarioTransport {
             .map(|records| records.into_iter().map(normalize_mx_host).collect())
     }
 
+    pub fn resolve_txt(&self, name: &str) -> TransportResult<Vec<String>> {
+        self.resolve_records("dns.txt", name, vec![transport::dns::DnsRecordType::Txt])
+    }
+
+    pub fn resolve_tlsa(&self, name: &str) -> TransportResult<Vec<String>> {
+        self.resolve_records("dns.tlsa", name, vec![transport::dns::DnsRecordType::Tlsa])
+    }
+
     pub fn http_get(&self, url: &str) -> TransportResult<String> {
         self.http_request("http.get", "GET", url, None)
     }
