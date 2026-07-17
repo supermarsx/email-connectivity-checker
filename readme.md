@@ -20,6 +20,23 @@ cargo build --release
 cargo install --path . --locked --bins
 ```
 
+### GUI release artifacts
+
+The packaging workflow publishes GUI and CLI binaries for both architectures on each OS:
+
+| OS | Architecture | Matrix target | Package platform |
+| --- | --- | --- | --- |
+| Windows | x64 | `x86_64-pc-windows-msvc` | `windows-x64` |
+| Windows | arm64 | `aarch64-pc-windows-msvc` | `windows-arm64` |
+| Linux | x64 | `x86_64-unknown-linux-gnu` | `linux-x64` |
+| Linux | arm64 | `aarch64-unknown-linux-gnu` | `linux-arm64` |
+| macOS | x64 | `x86_64-apple-darwin` | `macos-x64` |
+| macOS | arm64 | `aarch64-apple-darwin` | `macos-arm64` |
+
+Artifact output files and upload names are:
+- Archive file: `ecc-<component>-<platform>.tar.gz` (for example, `ecc-gui-windows-arm64.tar.gz`)
+- Uploaded artifact name: `ecc-<component>-<platform>-<target>` (for example, `ecc-gui-windows-arm64-aarch64-pc-windows-msvc`)
+
 ### Run
 
 ```bash
@@ -27,6 +44,14 @@ cargo install --path . --locked --bins
 ./target/release/ectool list
 ./target/release/ectool run --suite exchange-online --scenario exchange-dns --tenant contoso.com --config config/default-config.yml
 ```
+
+### Native GUI
+
+```bash
+cargo run --bin ecc-gui
+```
+
+The GUI can be used on Linux, macOS, and Windows, and uses the same configuration and test presets as the CLI foundation runtime.
 
 ## CLI examples mapped to spec scenarios
 

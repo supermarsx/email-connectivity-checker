@@ -1,0 +1,170 @@
+name: ecc-packages
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: ${{ matrix.component }} ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: cli
+            component_dir: .
+            binary: ectool
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: windows-x64
+            experimental: false
+          - component: gui
+            component_dir: .
+            binary: ecc-gui
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: windows-x64
+            experimental: false
+          - component: cli
+            component_dir: .
+            binary: ectool
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            platform: linux-x64
+            experimental: false
+          - component: gui
+            component_dir: .
+            binary: ecc-gui
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            platform: linux-x64
+            experimental: false
+          - component: cli
+            component_dir: .
+            binary: ectool
+            os: macos-latest
+            target: x86_64-apple-darwin
+            platform: macos-x64
+            experimental: false
+          - component: gui
+            component_dir: .
+            binary: ecc-gui
+            os: macos-latest
+            target: x86_64-apple-darwin
+            platform: macos-x64
+            experimental: false
+          - component: cli
+            component_dir: .
+            binary: ectool
+            os: windows-latest
+            target: aarch64-pc-windows-msvc
+            platform: windows-arm64
+            experimental: false
+          - component: gui
+            component_dir: .
+            binary: ecc-gui
+            os: windows-latest
+            target: aarch64-pc-windows-msvc
+            platform: windows-arm64
+            experimental: false
+          - component: cli
+            component_dir: .
+            binary: ectool
+            os: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+            platform: linux-arm64
+            experimental: false
+          - component: gui
+            component_dir: .
+            binary: ecc-gui
+            os: ubuntu-latest
+            target: aarch64-unknown-linux-gnu
+            platform: linux-arm64
+            experimental: false
+          - component: cli
+            component_dir: .
+            binary: ectool
+            os: macos-latest
+            target: aarch64-apple-darwin
+            platform: macos-arm64
+            experimental: false
+          - component: gui
+            component_dir: .
+            binary: ecc-gui
+            os: macos-latest
+            target: aarch64-apple-darwin
+            platform: macos-arm64
+            experimental: false
+
+    continue-on-error: ${{ matrix.experimental }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Add target
+        run: |
+          rustup target add "${{ matrix.target }}"
+
+      - id: source-present
+        name: Check component sources
+        shell: bash
+        run: |
+          if [ -d "${{ matrix.component_dir }}" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build ${{ matrix.component }} (${{
+          matrix.target }})
+        if: steps.source-present.outputs.present == 'true'
+        shell: bash
+        run: |
+          if [ "${{ matrix.component_dir }}" != "." ]; then
+            cd "${{ matrix.component_dir }}"
+          fi
+          if [[ "${{ matrix.target }}" == *-pc-windows-* ]]; then
+            cargo build --release --bin "${{ matrix.binary }}" --target "${{ matrix.target }}"
+          else
+            cargo build --release --bin "${{ matrix.binary }}" --target "${{ matrix.target }}"
+          fi
+
+      - id: package
+        name: Create release package
+        if: steps.source-present.outputs.present == 'true'
+        shell: bash
+        run: |
+          if [[ "${{ matrix.target }}" == *-pc-windows-* ]]; then
+            EXT=".exe"
+          else
+            EXT=""
+          fi
+
+          SOURCE="target/${{ matrix.target }}/release/${{ matrix.binary }}${EXT}"
+          if [ ! -f "$SOURCE" ]; then
+            echo "Built binary missing: $SOURCE"
+            exit 1
+          fi
+
+          PACKAGE_DIR="dist/ecc-${{ matrix.component }}-${{ matrix.platform }}"
+          mkdir -p "$PACKAGE_DIR"
+          cp "$SOURCE" "$PACKAGE_DIR/"
+
+          tar -czf "$PACKAGE_DIR.tar.gz" -C dist "ecc-${{ matrix.component }}-${{ matrix.platform }}"
+          echo "artifact=$PACKAGE_DIR.tar.gz" >> "$GITHUB_OUTPUT"
+
+      - name: Upload artifact
+        if: steps.source-present.outputs.present == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ecc-${{ matrix.component }}-${{ matrix.platform }}-${{ matrix.target }}
+          path: ${{ steps.package.outputs.artifact }}

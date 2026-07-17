@@ -22,7 +22,12 @@ url = "2"
 thiserror = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
+eframe = "0.31"
 
 [[bin]]
 name = "ectool"
 path = "src/main.rs"
+
+[[bin]]
+name = "ecc-gui"
+path = "src/bin/ecc-gui.rs"
