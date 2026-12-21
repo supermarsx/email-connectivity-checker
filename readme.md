@@ -21,10 +21,12 @@ On Windows use `target\release\ectool.exe`. To start the desktop UI, run the sib
 | Area | Current evidence |
 | --- | --- |
 | SMTP, IMAP, POP3 | Transport modules exist. A generic run report does not establish a successful protocol exchange. |
-| Exchange Web Services (EWS) | Endpoint and transport diagnostics are separate from a validated SOAP operation. No mailbox sync claim. |
-| Microsoft Graph | A default OAuth scope references Graph. That is not a Graph mail request. |
-| JMAP | No implemented JMAP session or method check in the audited source. |
+| Exchange Web Services (EWS) | The explicit mail API check validates an inbox GetFolder SOAP response. No message content, sync, or sending. |
+| Microsoft Graph | The explicit mail API check requests only the inbox folder ID on the public-cloud Microsoft Graph endpoint. It requires an already-issued delegated token. |
+| JMAP | The explicit mail API check validates a Session advertising a mail account. It does not call the Session’s API URL. |
 | OAuth | Token structures and command construction are not proof of interactive sign-in, scope consent, or resource access. |
+
+The CLI syntax is `ectool mail-api ews|jmap --endpoint <https-url> [--token-stdin]` (choose one protocol), or `ectool mail-api graph --token-stdin`. Pipe an already-issued token from an approved credential manager when required; do not put it on the command line. The command performs one read-only HTTPS call, does not follow redirects, and does not print IDs, response bodies, or tokens. Graph's check is for the signed-in user and does not acquire tokens or test other cloud environments.
 
 Use explicitly authorized endpoints. Never put passwords, bearer tokens or mailbox contents in issues or diagnostic attachments.
 

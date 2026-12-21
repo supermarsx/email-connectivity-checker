@@ -5,6 +5,8 @@ edition = "2021"
 description = "ECC CLI foundation package."
 
 [dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "native-tls"] }
+roxmltree = "0.20"
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4.5", features = ["derive"] }
 base64 = "0.22"

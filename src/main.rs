@@ -30,6 +30,17 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Perform one read-only HTTPS check against an explicitly authorized service.
+    MailApi {
+        #[arg(value_enum)]
+        protocol: email_connectivity_checker::mail_api::Kind,
+        /// JMAP Session or EWS URL; Graph uses its fixed public-cloud URL.
+        #[arg(long)]
+        endpoint: Option<String>,
+        /// Read one already-issued access token from piped stdin (never from arguments).
+        #[arg(long)]
+        token_stdin: bool,
+    },
     Run(RunCommand),
     List(ListCommand),
     Batch(BatchCommand),
@@ -143,6 +154,19 @@ fn run() -> EccResult<()> {
     logging::init_trace_fields();
 
     match &args.command {
+        Command::MailApi { protocol, endpoint, token_stdin } => {
+            use std::io::{IsTerminal, Read};
+            let mut raw = String::new();
+            if *token_stdin {
+                if std::io::stdin().is_terminal() {
+                    return Err(EccError::Config {message:"Pipe a token from your credential manager; interactive echo is not supported".into(),details:None});
+                }
+                std::io::stdin().take(16385).read_to_string(&mut raw).map_err(|_| EccError::Config {message:"Could not read token".into(),details:None})?;
+                if raw.len()>16384 { return Err(EccError::Config {message:"Token input exceeds 16 KiB".into(),details:None}); }
+            }
+            let msg=email_connectivity_checker::mail_api::check(*protocol,endpoint.as_deref(),token_stdin.then(||raw.trim_end_matches(['\r','\n']))).map_err(|s|EccError::Transport{message:s.into(),code:None})?;
+            println!("{msg}");
+        }
         Command::Run(cmd) => run_command(&config, &args, cmd)?,
         Command::List(cmd) => list_command(cmd)?,
         Command::Batch(cmd) => batch_command(&config, cmd)?,
