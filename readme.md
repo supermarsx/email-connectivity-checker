@@ -1,106 +1,40 @@
-# ECC (Email Connectivity Checker) / `ectool`
+# Email Connectivity Checker
 
-Codename: **ECC** (Email Connectivity Checker).
-Prepared by: **Mariana Mota**.
+ECC is a Rust project for diagnosing mail connectivity. It has a command-line interface (`ectool`) and a native desktop interface (`ecc-gui`).
 
-This repository contains the packaging and operational plumbing for ECC and the `ectool` CLI entrypoint.
-It contains the owner-facing implementation specification handoff and supports transport/lookup-focused roadmap tasks.
+**Current limitation:** the interactive and batch run paths generate a plan, not an end-to-end mail transaction. A completed plan does not demonstrate that a mailbox authenticated, synchronized, or sent a message.
 
-## Quickstart
+## Getting started
 
-### Prerequisites
+From a source checkout with Rust and Cargo installed:
 
-- Rust 1.76+.
-- `cargo`.
-
-### Build/install
-
-```bash
-cargo build --release
-cargo install --path . --locked --bins
-```
-
-### GUI release artifacts
-
-The packaging workflow publishes GUI and CLI binaries for both architectures on each OS:
-
-| OS | Architecture | Matrix target | Package platform |
-| --- | --- | --- | --- |
-| Windows | x64 | `x86_64-pc-windows-msvc` | `windows-x64` |
-| Windows | arm64 | `aarch64-pc-windows-msvc` | `windows-arm64` |
-| Linux | x64 | `x86_64-unknown-linux-gnu` | `linux-x64` |
-| Linux | arm64 | `aarch64-unknown-linux-gnu` | `linux-arm64` |
-| macOS | x64 | `x86_64-apple-darwin` | `macos-x64` |
-| macOS | arm64 | `aarch64-apple-darwin` | `macos-arm64` |
-
-Artifact output files and upload names are:
-- Archive file: `ecc-<component>-<platform>.tar.gz` (for example, `ecc-gui-windows-arm64.tar.gz`)
-- Uploaded artifact name: `ecc-<component>-<platform>-<target>` (for example, `ecc-gui-windows-arm64-aarch64-pc-windows-msvc`)
-
-### Run
-
-```bash
+```sh
+cargo build --locked --release --bins
 ./target/release/ectool --help
 ./target/release/ectool list
-./target/release/ectool run --suite exchange-online --scenario exchange-dns --tenant contoso.com --config config/default-config.yml
 ```
 
-### Native GUI
+On Windows use `target\release\ectool.exe`. To start the desktop UI, run the sibling `ecc-gui` executable. If the locked build fails, do not treat an unpinned rebuild as a release.
 
-```bash
-cargo run --bin ecc-gui
-```
+## What does a check prove?
 
-The GUI can be used on Linux, macOS, and Windows, and uses the same configuration and test presets as the CLI foundation runtime.
-
-## CLI examples mapped to spec scenarios
-
-The examples below map directly to ECC spec sections in `spec.md`.
-
-| Example command | Spec scenario |
+| Area | Current evidence |
 | --- | --- |
-| `ectool list` | Scenario catalog discovery (spec §5.1) |
-| `ectool run --suite exchange-online --scenario exchange-dns ...` | Exchange DNS suite (spec §5.3.1) |
-| `ectool run --suite exchange-online --scenario activesync ...` | Exchange ActiveSync (spec §5.3.2) |
-| `ectool run --suite exchange-online --scenario ews-sync` | Exchange Web Services profiles (spec §5.3.3) |
-| `ectool run --suite exchange-online --scenario outlook-rpc-over-http ...` | Outlook connectivity RPC-over-HTTP path (spec §5.3.4) |
-| `ectool run --suite exchange-online --scenario smtp-inbound` | Internet email inbound SMTP (spec §5.3.8) |
-| `ectool run --suite exchange-online --scenario message-analyzer` | Message analyzer requirements (spec §5.3.7) |
-| `ectool batch --file config/manifests/exchange-online-foundation.yml` | Batch run workflow from manifest (spec §5.7) |
-| `ectool batch --file config/manifests/spam-dnsbl-validation.yml` | DNSBL/anti-spam checks (spec §23.6) |
+| SMTP, IMAP, POP3 | Transport modules exist. A generic run report does not establish a successful protocol exchange. |
+| Exchange Web Services (EWS) | Endpoint and transport diagnostics are separate from a validated SOAP operation. No mailbox sync claim. |
+| Microsoft Graph | A default OAuth scope references Graph. That is not a Graph mail request. |
+| JMAP | No implemented JMAP session or method check in the audited source. |
+| OAuth | Token structures and command construction are not proof of interactive sign-in, scope consent, or resource access. |
 
-## Configuration and manifests
+Use explicitly authorized endpoints. Never put passwords, bearer tokens or mailbox contents in issues or diagnostic attachments.
 
-- Default policy/config: `config/default-config.yml`
-- Example batch manifests:
-  - `config/manifests/exchange-online-foundation.yml`
-  - `config/manifests/spam-dnsbl-validation.yml`
+## Downloads and documentation
 
-Use `--config` for global defaults on `run`. For batched runs, use `ectool batch --file <manifest>`. 
+- [GitHub Releases](https://github.com/supermarsx/email-connectivity-checker/releases): only listed assets are available. An Actions artifact is not a published release.
+- [Specification and acceptance criteria](spec.md)
+- [Configuration and policy guide](docs/policy-knobs.md) · [Example configuration](config/default-config.yml)
+- [Contributing](contributing.md) · [Community conduct](code_of_conduct.md) · [Security reporting](security.md)
 
-## Policy knobs
+## License
 
-See [`docs/policy-knobs.md`](docs/policy-knobs.md) for:
-
-- Human-like timing controls (`--human-like`, intervals, jitter, hourly caps).
-- Retry and exponential backoff controls.
-- Result/result-cache controls for reputation checks.
-- Anti-abuse protections (QPS caps, burst limits, per-provider budgets).
-
-A helper script is available at [`scripts/policy-profile-from-template.ps1`](scripts/policy-profile-from-template.ps1).
-
-## License references
-
-ECC is distributed under the MIT License terms in `LICENSE` and `license.md`.
-
-## Notes
-
-- Package name: `email-connectivity-checker`
-- Binary name: `ectool`
-- Codename: `ECC`
-
-## Documentation status
-
-- `spec.md` contains the owner scope requirements and implementation plan.
-- `readme.md` is the operator-facing bootstrap and CLI map.
-- `license.md` and `LICENSE` are both present with Mariana Mota attribution.
+[MIT](license.md).

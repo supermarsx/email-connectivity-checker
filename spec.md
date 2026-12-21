@@ -8,6 +8,17 @@
 **Status:** Draft v1.2 for owner implementation handoff  
 **License:** MIT (Mariana Mota)  
 
+## Implementation status and protocol acceptance
+
+This document describes requirements, not proof of shipping support. See [the README](readme.md) for what the operator can verify today. A simulated plan, DNS result, TCP connection, or TLS handshake must never stand in for authenticated protocol success.
+
+- **SMTP/IMAP/POP3:** report server greeting, negotiated transport, advertised capabilities and any explicitly attempted authentication separately. Do not send mail or read message contents by default.
+- **JMAP:** distinguish HTTPS discovery, validation of a JMAP Session, mail capability/account availability and a successfully parsed matching method response. Reject method errors even on HTTP 200.
+- **EWS:** distinguish HTTPS availability from a read-only SOAP operation. Require the exact expected operation, successful response class and NoError response code. Faults, HTML login pages, truncated responses and unrelated XML must not pass. Do not infer mailbox synchronization, subscriptions, availability or impersonation from response keywords.
+- **Graph:** distinguish token acquisition from a least-privilege delegated mail request. Validate response status and requested response shape. A call to an identity endpoint alone does not demonstrate mailbox authorization.
+- **OAuth:** describe authentication as an authorization mechanism, not a mail protocol. Report expired credentials, lack of consent, and insufficient resource permissions separately where supported. Never log the token, authorization header, refresh token, or mailbox data. Never forward credentials across origins.
+- Use synthetic local positive/negative fixtures by default. Keep authorized live interoperability results separate from fixture tests and release packaging checks.
+
 ## 0. Purpose
 
 This document is the authoritative implementation specification for the ECC owner scope:
