@@ -56,7 +56,7 @@ pub enum ExchangeOnlineScenario {
 }
 
 impl ExchangeOnlineScenario {
-    pub(crate) fn descriptor(self) -> &'static ScenarioDescriptor {
+    pub(crate) const fn descriptor(self) -> &'static ScenarioDescriptor {
         match self {
             ExchangeOnlineScenario::Autodiscover => &ScenarioDescriptor {
                 id: AUTODISCOVER_ID,
@@ -509,169 +509,25 @@ impl ExchangeOnlineScenario {
             )),
         };
 
-        let auth = evaluate_auth_matrix(&context.input, EWS_ID, &endpoint);
-        steps.push(emit_auth_matrix_step(EWS_STEPS[2], &auth, &endpoint));
-
-        if auth.selected_mode == AuthMode::Unknown {
+        // A successful handshake does not prove a mailbox operation succeeded.
+        // Do not infer mailbox capabilities from errors, login pages or SOAP keywords.
+        for (index, label) in [
+            "Authenticate EWS mailbox",
+            "Synchronize mailbox",
+            "Notifications",
+            "Availability",
+            "Automatic replies",
+            "Impersonation",
+        ].iter().enumerate() {
             steps.push(StepResult::with_status(
-                EWS_STEPS[3],
-                StepStatus::Fail,
-                "Run lightweight sync probe",
-                "auth_mode_unknown",
-                &["ews.auth.unavailable"],
-                &["ews.auth"],
+                EWS_STEPS[index + 2],
+                StepStatus::Skipped,
+                label,
+                "Not tested: no authenticated EWS operation executed",
+                &[],
+                &[],
             ));
-            return steps;
         }
-
-        let sync_body = match transport.http_post(&endpoint, "<soapenv:Envelope/>") {
-            Ok(body) => {
-                let marker = body.to_ascii_lowercase();
-                if body.contains("Response") {
-                    steps.push(StepResult::with_status(
-                        EWS_STEPS[3],
-                        StepStatus::Success,
-                        "Run lightweight sync probe",
-                        format!("SOAP response returned {} bytes", body.len()),
-                        &["ews.sync.ok"],
-                        &["ews.sync"],
-                    ));
-                } else if body.is_empty() {
-                    steps.push(StepResult::with_status(
-                        EWS_STEPS[3],
-                        StepStatus::Warning,
-                        "Run lightweight sync probe",
-                        "SOAP response was empty",
-                        &["ews.sync.empty"],
-                        &["ews.sync"],
-                    ));
-                } else {
-                    steps.push(StepResult::with_status(
-                        EWS_STEPS[3],
-                        StepStatus::Warning,
-                        "Run lightweight sync probe",
-                        format!("SOAP probe returned {} bytes without response marker", body.len()),
-                        &["ews.sync.unusual"],
-                        &["ews.sync"],
-                    ));
-                }
-                Some(marker)
-            }
-            Err(err) => {
-                steps.push(StepResult::with_status(
-                    EWS_STEPS[3],
-                    StepStatus::Fail,
-                    "Run lightweight sync probe",
-                    format!("sync probe failed: {err}"),
-                    &["ews.sync.fail"],
-                    &["ews.sync"],
-                ));
-                None
-            }
-        };
-
-        let notifications_supported = sync_body
-            .as_ref()
-            .is_some_and(|payload| payload.contains("notification") || payload.contains("subscription"));
-        let availability_supported = sync_body
-            .as_ref()
-            .is_some_and(|payload| payload.contains("availability") || payload.contains("getuseravailability"));
-        let autoreply_supported = sync_body
-            .as_ref()
-            .is_some_and(|payload| payload.contains("autorespond") || payload.contains("oof"));
-        let impersonation_supported = sync_body
-            .as_ref()
-            .is_some_and(|payload| payload.contains("impersonation"));
-
-        steps.push(StepResult::with_status(
-            EWS_STEPS[4],
-            if notifications_supported {
-                StepStatus::Success
-            } else {
-                StepStatus::Warning
-            },
-            "Notification probe",
-            if sync_body.is_none() {
-                "Notification path not attempted: sync probe failed"
-            } else if notifications_supported {
-                "Notification metadata advertised in SOAP response"
-            } else {
-                "No explicit notification metadata in sync response; mailbox profile required"
-            },
-            if notifications_supported {
-                &["ews.notification.detected"]
-            } else {
-                &["ews.notification.not_detected"]
-            },
-            &["ews.notification"],
-        ));
-        steps.push(StepResult::with_status(
-            EWS_STEPS[5],
-            if availability_supported {
-                StepStatus::Success
-            } else {
-                StepStatus::Warning
-            },
-            "Availability probe",
-            if sync_body.is_none() {
-                "Availability path not attempted: sync probe failed"
-            } else if availability_supported {
-                "Availability metadata advertised in SOAP response"
-            } else {
-                "No explicit availability metadata in sync response; confirm via mailbox-bound test"
-            },
-            if availability_supported {
-                &["ews.availability.detected"]
-            } else {
-                &["ews.availability.not_detected"]
-            },
-            &["ews.availability"],
-        ));
-        steps.push(StepResult::with_status(
-            EWS_STEPS[6],
-            if autoreply_supported {
-                StepStatus::Success
-            } else {
-                StepStatus::Warning
-            },
-            "Automatic reply probe",
-            if sync_body.is_none() {
-                "Automatic-reply path not attempted: sync probe failed"
-            } else if autoreply_supported {
-                "Automatic-reply metadata advertised in SOAP response"
-            } else {
-                "No explicit automatic-reply metadata in sync response; mailbox-bound test recommended"
-            },
-            if autoreply_supported {
-                &["ews.autoreply.detected"]
-            } else {
-                &["ews.autoreply.not_detected"]
-            },
-            &["ews.autoreplies"],
-        ));
-        steps.push(StepResult::with_status(
-            EWS_STEPS[7],
-            if impersonation_supported {
-                StepStatus::Success
-            } else {
-                StepStatus::Warning
-            },
-            "Impersonation probe",
-            if sync_body.is_none() {
-                "Impersonation path not attempted: sync probe failed"
-            } else if impersonation_supported {
-                "Impersonation metadata advertised in SOAP response"
-            } else {
-                "No explicit impersonation metadata in sync response; confirm via mailbox-bound role tests"
-            },
-            if impersonation_supported {
-                &["ews.impersonation.detected"]
-            } else {
-                &["ews.impersonation.not_detected"]
-            },
-            &["ews.impersonation"],
-        ));
-
         steps
     }
 
@@ -805,7 +661,7 @@ impl ExchangeOnlineScenario {
 
 impl ScenarioRunner for ExchangeOnlineScenario {
     fn descriptor(&self) -> &'static ScenarioDescriptor {
-        self.descriptor()
+        Self::descriptor(*self)
     }
 
     fn run(&self, context: &ScenarioContext) -> ScenarioResult {
@@ -820,7 +676,7 @@ impl ScenarioRunner for ExchangeOnlineScenario {
     }
 }
 
-fn tcp_probe_step(step_id: &'static str, probe: &TcpProbe, summary: &str) -> StepResult {
+fn tcp_probe_step(step_id: &'static str, probe: &TcpProbe, summary: &'static str) -> StepResult {
     let mut hint_ids: Vec<&'static str> = Vec::new();
     let mut spec_ids: Vec<&'static str> = Vec::new();
     let status = if !probe.reachable {

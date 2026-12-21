@@ -1,34 +1,5 @@
-manifest_version: "1.0"
-name: "spam-and-abuse-validation"
-description: "Spam/reputation validation with DNSBL/RBL and cache budgeting"
-suite: exchange-online
-target:
-  tenant: "contoso.com"
-  principal: "user@contoso.com"
-parallel: false
-policy_overrides:
-  retry:
-    max_attempts: 4
-    max_delay_ms: 15000
-  anti_abuse:
-    provider_qps_limit: 1
-    provider_burst: 1
-    max_queries_per_hour: 60
-  cache:
-    enabled: true
-    ttl_seconds:
-      listed: 3600
-      not_listed: 900
-    cache_store:
-      memory: true
-      disk: true
-scenarios:
-  - id: dnsbl-validation
-    name: "DNSBL/reputation checks"
-    parameters:
-      providers:
-        - "zen.spamhaus.org"
-        - "sbl.spamhaus.org"
-        - "xbl.spamhaus.org"
-        - "pbl.spamhaus.org"
-        - "dbl.spamhaus.org"
+# Offline plan examples, not evidence of live service connectivity.
+runs:
+  - suite: internet-email
+    scenario: dnsbl-validation
+    tenant: example.invalid

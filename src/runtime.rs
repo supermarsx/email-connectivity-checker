@@ -1,3 +1,4 @@
+pub use crate::models::StepStatus;
 use chrono::{DateTime, Utc};
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
@@ -9,7 +10,7 @@ use crate::config::{AntiAbuseProfile, HumanLikeProfile, ProfileConfig};
 use crate::error::{EccError, EccResult};
 use crate::models::{
     FailureObservation, HumanProbeCap, Run, RunStatus, RuntimeContext, Scenario, StepRecord, StepStateKind,
-    StepStatus,
+
 };
 use crate::retry::{self, RetryBudget, RetryPolicy};
 use crate::transport::{
@@ -218,131 +219,53 @@ pub fn execute_run(
         session.environment.clone(),
     );
     run.status = RunStatus::Warning;
-    let mut last_status = StepStatus::Success;
-
-    for mut template in plan.steps.into_iter() {
+    // A RunPlan contains phase names, not an executable protocol operation.
+    // Finish the preview honestly without synthetic waits or fabricated successes.
+    for step in &plan.steps {
         let mut record = StepRecord::with_correlation(
-            template.step_id.clone(),
-            template.state.clone(),
-            template.sequence,
+            step.step_id.clone(),
+            step.state.clone(),
+            step.sequence,
             session.run_id.clone(),
             session.scenario_id.clone(),
-            StepStatus::Running,
+            StepStatus::Skipped,
         );
-        let context = RuntimeContext {
-            run_id: session.run_id.clone(),
-            suite: session.suite.clone(),
-            scenario_id: session.scenario_id.clone(),
-            actor: "runner".to_string(),
-            thread_id: Some(format!("{:?}", std::thread::current().id())),
-            attempt: template.runtime_state.attempts + 1,
-        };
-        let _ = context;
-        let mut step_attempts = 0;
-
-        record.name = format!("{}-{}", template.name, template.state);
-        record.started_at = Some(Utc::now());
-        record.status = StepStatus::Running;
-
-        let mut maybe_error: Option<EccError> = None;
-        loop {
-            step_attempts += 1;
-            session.attempts += 1;
-            record.attempt_id = Some(format!("attempt-{}", step_attempts));
-            template.runtime_state.attempts += 1;
-            template.runtime_state.last_attempt_at = Some(Utc::now());
-            record.correlation.attempt_id = Some(format!("attempt-{}", step_attempts));
-            let start = Utc::now();
-            let step_duration_ms = if step_attempts == 1 { 120 } else { 80 };
-            sleep(Duration::from_millis(step_duration_ms));
-
-            if let Some(wait_ms) = apply_human_like_delay(session.human_like()) {
-                template.runtime_state.phase = StepRuntimePhase::Retry;
-                template.runtime_state.last_retry_reason = Some("human_like_pause".to_string());
-                hooks.on_retry(session, &template, wait_ms);
-                sleep(Duration::from_millis(wait_ms));
-                record.human_probe_cap = Some(HumanProbeCap {
-                    delayed: true,
-                    delay_ms: wait_ms,
-                    reason: vec!["human_like_mode".to_string()],
-                });
-            }
-
-            let duration = (Utc::now() - start).num_milliseconds();
-            template.runtime_state.last_attempt_ms = u64::try_from(duration).unwrap_or_default();
-            maybe_error = check_for_injected_transient_failure(&template.name);
-            if maybe_error.is_none() {
-                template.runtime_state.phase = StepRuntimePhase::Finished;
-                break;
-            }
-
-            let decision = retry::compute_retry_decision(
-                &session.retry_policy().clone(),
-                &mut session.retry_budget,
-                maybe_error.as_ref().unwrap(),
-                Some(template.runtime_state.attempts as u64),
-            )?;
-            record.retry_count = session.retry_budget.attempts;
-            if decision.should_retry {
-                template.runtime_state.phase = StepRuntimePhase::Retry;
-                if let Some(wait_ms) = decision.next_delay_ms {
-                    hooks.on_retry(session, &template, wait_ms);
-                    sleep(Duration::from_millis(wait_ms));
-                }
-                continue;
-            }
-            template.runtime_state.phase = StepRuntimePhase::Failed;
-            break;
-        }
-
-        record.completed_at = Some(Utc::now());
-        record.duration_ms = u64::try_from((record.completed_at.unwrap() - record.started_at.unwrap()).num_milliseconds()).unwrap_or_default();
-        if let Some(err) = maybe_error.take() {
-            let class = err.error_class();
-            record.status = StepStatus::Fail;
-            last_status = StepStatus::Fail;
-            record.error_code = Some(err.normalized_code());
-            record.error_class = Some(class.clone());
-            record.failure = Some(FailureObservation {
-                error_code: err.normalized_code(),
-                normalized_error_code: err.normalized_code(),
-                error_class: class,
-                first_seen_at: Utc::now(),
-                retry_count: session.retry_budget.attempts,
-                retry_until: Some(Utc::now()),
-                last_attempt_ms: record.duration_ms,
-                fallback_path_taken: None,
-                decision_summary: "hard_fail".to_string(),
-                first_error_log_id: Some("log-0".to_string()),
-                last_error_log_id: Some("log-1".to_string()),
-                root_error_family: Some("transient".to_string()),
-                attempt_id: record.correlation.attempt_id.clone(),
-                trace_id: None,
-            });
-        } else {
-            record.status = StepStatus::Success;
-        }
-        record.completed_at = Some(Utc::now());
-        record.duration_ms = record.duration_ms.max(1);
+        record.name = step.name.clone();
+        record.attempt_id = None;
+        record.correlation.attempt_id = None;
+        record.protocol_summary = Some("Plan only: no protocol operation executed".into());
         run.steps.push(record.clone());
-        hooks.after_step(session, &template, &record);
-
-        if record.status == StepStatus::Fail {
-            break;
-        }
+        hooks.after_step(session, step, &record);
     }
-
     session.mark_completed();
     run.completed_at = session.completed_at;
-    run.status = if last_status == StepStatus::Fail {
-        RunStatus::Fail
-    } else {
-        RunStatus::Success
-    };
     run.retry_budget_used = session.retry_budget.attempts;
     run.max_retry_budget = Some(session.retry_budget.attempts);
     hooks.after_run(session, &run);
     Ok(run)
+}
+
+#[cfg(test)]
+mod plan_evidence_tests {
+    use super::*;
+
+    #[test]
+    fn preview_is_not_mailbox_evidence() {
+        let mut session = RunSession::new(
+            "fixture", "exchange-online", "ews", None, None,
+            ProfileConfig::default(), RunMode::Single,
+        );
+        let run = execute_run(
+            &mut session, RunPlan::default_for("exchange-online", "ews"), &NoopHooks,
+        ).unwrap();
+        assert!(matches!(run.status, RunStatus::Warning));
+        assert_eq!(session.attempts, 0);
+        assert_eq!(run.steps.len(), 7);
+        assert!(run.steps.iter().all(|step|
+            matches!(step.status, StepStatus::Skipped) &&
+            step.protocol_summary.as_deref() == Some("Plan only: no protocol operation executed")
+        ));
+    }
 }
 
 fn apply_human_like_delay(human: &HumanLikeProfile) -> Option<u64> {
@@ -612,6 +535,7 @@ pub type TransportBackoffHook = fn(&TransportBackoffObservation);
 
 #[derive(Clone)]
 pub struct ScenarioTransportOptions {
+    pub profile: crate::config::TransportProfile,
     pub enabled: bool,
     pub connect_timeout_ms: u64,
     pub dns_timeout_ms: u64,
@@ -623,6 +547,7 @@ impl Default for ScenarioTransportOptions {
     fn default() -> Self {
         let retry = TransportRetryPolicy::default();
         Self {
+            profile: Default::default(),
             enabled: true,
             connect_timeout_ms: retry.attempt_timeout_ms,
             dns_timeout_ms: retry.attempt_timeout_ms,
@@ -656,6 +581,7 @@ impl ScenarioTransportOptions {
         retry.attempt_timeout_ms = connect_timeout_ms;
 
         Self {
+            profile: profile.transport.clone(),
             enabled: profile.transport.enabled,
             connect_timeout_ms,
             dns_timeout_ms,
@@ -721,6 +647,7 @@ impl ScenarioTransport {
         self.ensure_enabled("tcp.tls")?;
         let host = normalize_host(host).to_string();
         let connect_config = transport::tcp::TcpConnectConfig {
+            transport: self.options.profile.clone(),
             host: host.clone(),
             port,
             timeout_ms: self.options.connect_timeout_ms,
@@ -788,6 +715,7 @@ impl ScenarioTransport {
         self.ensure_enabled("smtp.probe")?;
         let host = normalize_host(host).to_string();
         let config = transport::smtp::SmtpProbeConfig {
+            transport: self.options.profile.clone(),
             host: host.clone(),
             port,
             helo_domain: "localhost".to_string(),
@@ -824,6 +752,7 @@ impl ScenarioTransport {
         self.ensure_enabled("pop3.probe")?;
         let host = normalize_host(host).to_string();
         let config = transport::pop3::Pop3ProbeConfig {
+            transport: self.options.profile.clone(),
             host: host.clone(),
             port,
             timeout_ms: self.options.connect_timeout_ms,
@@ -860,6 +789,7 @@ impl ScenarioTransport {
         self.ensure_enabled("imap.probe")?;
         let host = normalize_host(host).to_string();
         let config = transport::imap::ImapProbeConfig {
+            transport: self.options.profile.clone(),
             host: host.clone(),
             port,
             timeout_ms: self.options.connect_timeout_ms,
@@ -930,15 +860,16 @@ impl ScenarioTransport {
     ) -> TransportResult<String> {
         self.ensure_enabled(operation)?;
         let request = transport::http::HttpRequest {
+            transport: self.options.profile.clone(),
             url: normalize_url(url),
             method: method.to_string(),
             timeout_ms: self.options.connect_timeout_ms,
             retry: self.options.retry,
+            body: body.map(str::to_owned),
             headers: body
                 .map(|_body| {
                     vec![
                         ("Content-Type".to_string(), "text/xml".to_string()),
-                        ("Content-Length".to_string(), "0".to_string()),
                     ]
                 })
                 .unwrap_or_default(),

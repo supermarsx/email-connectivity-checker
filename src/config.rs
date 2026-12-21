@@ -285,7 +285,10 @@ impl EccConfig {
             .or_else(default_config_path)
             .unwrap_or_else(|| PathBuf::from("ecc.json"));
 
-        if !candidate_path.exists() {
+        if !candidate_path.try_exists()? {
+            if path.is_some() {
+                return Err(EccError::Config { message: "Explicit configuration file does not exist".into(), details: None });
+            }
             return Ok(Self::default());
         }
 
@@ -294,6 +297,7 @@ impl EccConfig {
             Some("yml") | Some("yaml") => {
                 let config: Self = serde_yaml::from_str(&raw)
                     .map_err(|err| EccError::Config { message: err.to_string(), details: None })?;
+                config.validate()?;
                 Ok(config)
             }
             Some("toml") => Err(EccError::Config {
@@ -305,9 +309,17 @@ impl EccConfig {
                     message: err.to_string(),
                     details: None,
                 })?;
+                config.validate()?;
                 Ok(config)
             }
         }
+    }
+
+    fn validate(&self) -> EccResult<()> {
+        if self.active_profile.trim().is_empty() || !self.profiles.contains_key(&self.active_profile) {
+            return Err(EccError::Config { message: "Active profile must identify a configured profile".into(), details: None });
+        }
+        Ok(())
     }
 
     pub fn resolve_profile(&self, requested: Option<&str>) -> &ProfileConfig {
@@ -354,7 +366,9 @@ pub fn generate_default_profile_file(path: &Path) -> EccResult<()> {
             details: None,
         })?
     };
-    fs::write(path, content)?;
+    use std::io::Write;
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(path)?;
+    file.write_all(content.as_bytes())?;
     Ok(())
 }
 

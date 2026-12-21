@@ -1,27 +1,8 @@
-manifest_version: "1.0"
-name: "exchange-online-foundation"
-description: "Exchange Online discovery and basic protocol checks"
-suite: exchange-online
-target:
-  tenant: "contoso.com"
-  principal: "user@contoso.com"
-  region: "auto"
-parallel: false
-scenarios:
-  - id: exchange-dns
-    name: "Exchange DNS"
-    aliases:
-      - exchange-dns
-      - dns
-  - id: activesync
-    name: "Exchange ActiveSync"
-  - id: outlook-rpc-over-http
-    name: "Outlook RPC over HTTP"
-  - id: outlook-mapi-over-http
-    name: "Outlook MAPI over HTTP"
-  - id: ews-sync
-    name: "Exchange Web Services sync"
-  - id: message-analyzer
-    name: "Message analyzer"
-  - id: smtp-inbound
-    name: "Internet email inbound SMTP"
+# Offline plan examples, not evidence of live service connectivity.
+runs:
+  - suite: exchange-online
+    scenario: ews
+    tenant: example.invalid
+  - suite: exchange-online
+    scenario: autodiscover
+    tenant: example.invalid

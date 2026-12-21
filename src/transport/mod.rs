@@ -195,7 +195,7 @@ pub fn retry_delay_ms(policy: &RetryPolicy, attempt: u32) -> u64 {
         return 0;
     }
 
-    let exp = policy.base_delay_ms.saturating_mul(1u64.saturating_shl(attempt.min(30)));
+    let exp = policy.base_delay_ms.saturating_mul((1u64 << attempt.min(30)));
     let capped = exp.min(policy.max_delay_ms);
     let jitter = capped.saturating_mul(policy.jitter_percent as u64) / 100;
     capped.saturating_sub(jitter / 2)

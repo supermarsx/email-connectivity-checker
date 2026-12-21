@@ -52,7 +52,7 @@ impl CacheKey {
 
 #[derive(Debug, Clone)]
 pub struct TtlCache<T: Clone + Send + Sync + 'static> {
-    inner: Arc<RwLock<HashMap<String, CacheRecord<T>>>,
+    inner: Arc<RwLock<HashMap<String, CacheRecord<T>>>>,
     pub default_ttl: Duration,
     pub max_size: usize,
 }
@@ -93,8 +93,8 @@ impl<T: Clone + Send + Sync + 'static> TtlCache<T> {
 
         let mut map = self.inner.write().await;
         if map.len() >= self.max_size && !map.contains_key(&key) {
-            if let Some((evicted_key, _)) = map.iter().next() {
-                map.remove(evicted_key);
+            if let Some(evicted_key) = map.keys().next().cloned() {
+                map.remove(&evicted_key);
             }
         }
         map.insert(key, record);

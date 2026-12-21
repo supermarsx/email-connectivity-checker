@@ -19,7 +19,7 @@ pub enum MessageAnalyzerScenario {
 }
 
 impl MessageAnalyzerScenario {
-    pub(crate) fn descriptor(self) -> &'static ScenarioDescriptor {
+    pub(crate) const fn descriptor(self) -> &'static ScenarioDescriptor {
         match self {
             MessageAnalyzerScenario::Inbound => &ScenarioDescriptor {
                 id: INBOUND_ANALYZER_ID,
@@ -98,7 +98,7 @@ impl MessageAnalyzerScenario {
                 &analysis.spec_ids,
                 &analysis.spec_ids,
             )
-            .with_header_findings(analysis.findings),
+            .with_header_findings(analysis.findings.clone()),
         );
 
         let mut final_step = StepResult::with_status(
@@ -132,7 +132,7 @@ impl MessageAnalyzerScenario {
 
 impl ScenarioRunner for MessageAnalyzerScenario {
     fn descriptor(&self) -> &'static ScenarioDescriptor {
-        self.descriptor()
+        Self::descriptor(*self)
     }
 
     fn run(&self, context: &ScenarioContext) -> ScenarioResult {

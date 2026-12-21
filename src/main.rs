@@ -1,12 +1,4 @@
-mod config;
-mod error;
-mod logging;
-mod models;
-mod report;
-mod retry;
-mod runtime;
-mod transport;
-
+use email_connectivity_checker::{config, error, logging, models, report, runtime};
 use chrono::Utc;
 use clap::{Parser, Subcommand};
 use config::EccConfig;
@@ -195,6 +187,9 @@ fn run_command(config: &EccConfig, cli: &Cli, cmd: &RunCommand) -> EccResult<()>
     } else {
         println!("report written to {}", path.display());
     }
+    if !matches!(run.status, models::RunStatus::Success) {
+        return Err(EccError::Aborted { message: "No verified connectivity success; see the report.".into() });
+    }
     Ok(())
 }
 
@@ -229,6 +224,7 @@ fn batch_command(config: &EccConfig, cmd: &BatchCommand) -> EccResult<()> {
         })?
     };
 
+    let mut verified_all = !manifest.runs.is_empty();
     for item in manifest.runs {
         let item_tenant = item.tenant.clone();
         println!(
@@ -248,8 +244,12 @@ fn batch_command(config: &EccConfig, cmd: &BatchCommand) -> EccResult<()> {
         );
         let plan = runtime::RunPlan::default_for(&item.suite, &item.scenario);
         let run = runtime::execute_run(&mut session, plan, &runtime::NoopHooks)?;
+        verified_all &= matches!(run.status, models::RunStatus::Success);
         let bundle = report::emit_bundle(run, vec![], std::collections::BTreeMap::new());
         let _ = report::write_report(&bundle, report::ReportFormat::Json, None)?;
+    }
+    if !verified_all {
+        return Err(EccError::Aborted { message: "Batch contains no verified success for one or more requested runs.".into() });
     }
     Ok(())
 }

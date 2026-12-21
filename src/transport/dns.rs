@@ -166,9 +166,9 @@ pub async fn resolve(req: DnsResolveRequest) -> DnsResolveResult {
                         }
                     }
                     DnsRecordType::Cname => {
-                        let lookup = resolver.cname_lookup(req.name.as_str()).await?;
+                        let lookup = resolver.lookup(req.name.as_str(), RecordType::CNAME).await?;
                         for record in lookup.iter() {
-                            let value = record.to_utf8();
+                            let value = record.to_string();
                             batch_records.push(ResolvedRecord {
                                 record_type: DnsRecordType::Cname,
                                 value: value.clone(),
@@ -224,7 +224,7 @@ pub async fn resolve(req: DnsResolveRequest) -> DnsResolveResult {
                 };
             }
             Ok(Err(err)) => {
-                let (status, class) = classify_resolve_error(err);
+                let (status, class) = classify_resolve_error(err.clone());
                 attempts.push(AttemptMetadata::record(
                     attempt,
                     ConnectionState::Failed,

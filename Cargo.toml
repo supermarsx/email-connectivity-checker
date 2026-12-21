@@ -13,7 +13,7 @@ hickory-resolver = { version = "0.24", features = ["tokio-runtime"] }
 openssl = { version = "0.10", features = ["vendored"] }
 sha1 = "0.10"
 sha2 = "0.10"
-tokio = { version = "1", features = ["net", "time", "macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["net", "sync", "time", "macros", "rt-multi-thread"] }
 tokio-openssl = "0.6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -22,7 +22,11 @@ url = "2"
 thiserror = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
-eframe = "0.31"
+eframe = { version = "0.31", optional = true }
+
+[features]
+default = ["gui"]
+gui = ["dep:eframe"]
 
 [[bin]]
 name = "ectool"
@@ -31,3 +35,4 @@ path = "src/main.rs"
 [[bin]]
 name = "ecc-gui"
 path = "src/bin/ecc-gui.rs"
+required-features = ["gui"]

@@ -10,3 +10,6 @@ pub mod retry;
 pub mod runtime;
 pub mod scenario;
 pub mod scenarios;
+
+pub mod lookup;
+pub mod transport;

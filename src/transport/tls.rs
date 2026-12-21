@@ -55,7 +55,7 @@ pub struct TlsConnectResult {
     pub metadata: TlsSessionMetadata,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 pub struct TlsConnectSession {
     pub stream: TlsStream,
     pub metadata: TlsSessionMetadata,
@@ -239,7 +239,7 @@ async fn do_tls_connect(stream: TcpStream, hostname: &str, timeout_ms: u64) -> i
     let mut pinned = Pin::new(&mut tls_stream);
     timeout(Duration::from_millis(timeout_ms), async { pinned.as_mut().connect().await })
         .await
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "tls_handshake_timeout"))??;
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "tls_handshake_timeout"))?.map_err(io::Error::other)?;
     Ok(tls_stream)
 }
 
@@ -250,7 +250,7 @@ fn read_session_metadata(stream: &TlsStream) -> TlsSessionMetadata {
             .ssl()
             .selected_alpn_protocol()
             .map(|value| String::from_utf8_lossy(&value).to_string()),
-        negotiated_cipher: stream.ssl().cipher().map(|cipher| cipher.name().to_string()),
+        negotiated_cipher: stream.ssl().current_cipher().map(|cipher| cipher.name().to_string()),
         certificate: cert,
     }
 }

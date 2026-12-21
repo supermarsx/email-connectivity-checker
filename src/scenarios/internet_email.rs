@@ -63,7 +63,7 @@ pub enum InternetEmailScenario {
 }
 
 impl InternetEmailScenario {
-    pub(crate) fn descriptor(self) -> &'static ScenarioDescriptor {
+    pub(crate) const fn descriptor(self) -> &'static ScenarioDescriptor {
         match self {
             InternetEmailScenario::InboundSmtp => &ScenarioDescriptor {
                 id: INBOUND_SMTP_ID,
@@ -392,7 +392,7 @@ impl InternetEmailScenario {
             }
         };
 
-        if let Some(pop3) = probe {
+        if let Some(ref pop3) = probe {
             steps.push(StepResult::with_status(
                 POP3_STEPS[2],
                 if pop3.banner.is_some() {
@@ -401,7 +401,7 @@ impl InternetEmailScenario {
                     StepStatus::Warning
                 },
                 "Read POP3 greeting",
-                format!("banner={}", pop3.banner.unwrap_or_else(|| "missing".to_string())),
+                format!("banner={}", pop3.banner.as_deref().unwrap_or("missing")),
                 &["pop3.banner"],
                 &["pop3.banner"],
             ));
@@ -480,7 +480,7 @@ impl InternetEmailScenario {
             }
         };
 
-        if let Some(imap) = probe {
+        if let Some(ref imap) = probe {
             steps.push(StepResult::with_status(
                 IMAP_STEPS[2],
                 if imap.banner.is_some() {
@@ -489,7 +489,7 @@ impl InternetEmailScenario {
                     StepStatus::Warning
                 },
                 "Read IMAP greeting",
-                format!("banner={}", imap.banner.unwrap_or_else(|| "missing".to_string())),
+                format!("banner={}", imap.banner.as_deref().unwrap_or("missing")),
                 &["imap.banner"],
                 &["imap.banner"],
             ));
@@ -525,7 +525,7 @@ impl InternetEmailScenario {
 
 impl ScenarioRunner for InternetEmailScenario {
     fn descriptor(&self) -> &'static ScenarioDescriptor {
-        self.descriptor()
+        Self::descriptor(*self)
     }
 
     fn run(&self, context: &ScenarioContext) -> ScenarioResult {
@@ -659,7 +659,7 @@ fn dnsbl_reputation_probe(
         let status = StepStatus::Warning;
         hint_ids.push("dnsbl.query_unreliable");
         spec_ids.push("dnsbl.query_unreliable");
-        (
+        return (
             status,
             format!(
                 "DNSBL provider checks for {host} ({ip}) had unreliable responses for [{}]; details={{{}}}",

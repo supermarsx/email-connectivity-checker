@@ -323,7 +323,9 @@ fn parse_http_payload(
         headers,
         body_snippet: body.map(|body| {
             if body.len() > 1_024 {
-                body[..1_024].to_string()
+                let mut end = 1_024;
+                while !body.is_char_boundary(end) { end -= 1; }
+                body[..end].to_string()
             } else {
                 body.to_string()
             }

@@ -20,8 +20,8 @@ impl ParsedHeaders {
 }
 
 pub fn parse_headers(raw: &str) -> ParsedHeaders {
-    let mut headers = Vec::new();
-    let mut last_key = None;
+    let mut headers: Vec<HeaderField> = Vec::new();
+    let mut last_key: Option<usize> = None;
 
     for raw_line in raw.split("\r\n") {
         if raw_line.is_empty() {

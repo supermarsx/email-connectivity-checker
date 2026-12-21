@@ -134,6 +134,11 @@ fn render_markdown(report: &Report) -> String {
     out
 }
 
+// All dynamic strings here are inserted into HTML text nodes, never attributes.
+fn escape_html_text(value: &str) -> String {
+    value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
 fn render_html(report: &Report) -> String {
     let mut rows = String::new();
     for step in &report.run.steps {
@@ -171,9 +176,9 @@ fn render_html(report: &Report) -> String {
   </div>
 </body>
 </html>"#,
-        report.run.run_id,
-        report.run.suite,
-        report.run.scenario_id,
+        escape_html_text(&report.run.run_id),
+        escape_html_text(&report.run.suite),
+        escape_html_text(&report.run.scenario_id),
         report.run.status,
         rows
     )
@@ -184,7 +189,7 @@ fn step_status_row(step: &StepRecord) -> String {
     let error = step.error_code.clone().unwrap_or_else(|| "-".to_string());
     format!(
         "<tr><td>{}</td><td class=\"{}\">{}</td><td>{}</td><td>{}</td></tr>",
-        step.name, cls, cls, step.duration_ms, error
+        escape_html_text(&step.name), cls, cls, step.duration_ms, escape_html_text(&error)
     )
 }
 
@@ -193,4 +198,23 @@ pub fn emit_bundle(run: Run, notes: Vec<String>, metadata: BTreeMap<String, Stri
     report.metadata = metadata;
     report.metadata.insert("notes".to_string(), json!(notes).to_string());
     report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{StepStateKind, StepStatus};
+
+    #[test]
+    fn report_labels_are_html_text() {
+        let label = "R&D <test>";
+        let mut run = Run::from_metadata(label.into(),label.into(),label.into(),None,None,"test".into());
+        let mut step = StepRecord::with_correlation("fixture",StepStateKind::Assert,1,"fixture","fixture",StepStatus::Skipped);
+        step.name=label.into();
+        step.error_code=Some(label.into());
+        run.steps.push(step);
+        let html=render_html(&Report::new(run));
+        assert_eq!(html.matches("R&amp;D &lt;test&gt;").count(),5);
+        assert!(!html.contains("<test>"));
+    }
 }
