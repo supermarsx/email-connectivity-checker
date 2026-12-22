@@ -58,7 +58,7 @@ enum WorkerEvent {
         step_id: String,
         wait_ms: u64,
     },
-    Completed(models::Run),
+    Completed(Box<models::Run>),
     Failed(String),
     Info(String),
 }
@@ -96,7 +96,7 @@ impl runtime::SchedulerHooks for GuiHooks {
             sequence: step_record.sequence,
             step_id: step_record.step_id.clone(),
             name: step_record.name.clone(),
-            status: step_record.status.clone(),
+            status: step_record.status,
             attempts: step_record.retry_count,
             duration_ms: step_record.duration_ms,
             error_code: step_record.error_code.clone(),
@@ -270,6 +270,7 @@ impl AppState {
                 self.push_log(format!("retry {step_id} after {wait_ms}ms"));
             }
             WorkerEvent::Completed(run) => {
+                let run = *run;
                 self.set_running(false);
                 self.run_result = Some(run.clone());
                 self.loading = false;
@@ -287,18 +288,19 @@ impl AppState {
                     summary.skipped
                 ));
                 self.status_text = "complete".to_string();
-                if let Some(report_text) = report::serialize_report(
+                if let Ok(report_text) = report::serialize_report(
                     &report::emit_bundle(
                         run.clone(),
                         Vec::new(),
                         std::collections::BTreeMap::new(),
                     ),
                     report::ReportFormat::Json,
-                )
-                .ok()
-                {
+                ) {
                     let preview = if report_text.len() > 512 {
-                        format!("{}...", &report_text[..512])
+                        format!(
+                            "{}...",
+                            &report_text[..report_text.floor_char_boundary(512)]
+                        )
                     } else {
                         report_text
                     };
@@ -381,7 +383,6 @@ impl EccGui {
                 execute_run_in_worker(config, profile, suite, scenario, tenant, tx.clone())
             {
                 let _ = tx.send(WorkerEvent::Failed(reason));
-                return;
             }
         });
     }
@@ -410,7 +411,7 @@ impl App for EccGui {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut EframeFrame) {
         self.poll_worker_events();
         ctx.request_repaint_after(Duration::from_millis(PROFILE_REFRESH_INTERVAL_MS));
-        configure_style(&ctx);
+        configure_style(ctx);
 
         egui::CentralPanel::default().show(ctx, |ui| {
             let full = ui.max_rect();
@@ -626,7 +627,7 @@ fn execute_run_in_worker(
     let hooks = GuiHooks::new(sender.clone());
     let run = runtime::execute_run(&mut session, plan, &hooks).map_err(|err| err.to_string())?;
     sender
-        .send(WorkerEvent::Completed(run))
+        .send(WorkerEvent::Completed(Box::new(run)))
         .map_err(|_| "gui closed before worker event dispatch".to_string())
 }
 

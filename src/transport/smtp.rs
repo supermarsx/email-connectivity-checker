@@ -201,7 +201,7 @@ fn parse_extensions(
         if line.len() < 5 {
             continue;
         }
-        let mut body = line[4..].trim().to_string();
+        let body = line[4..].trim().to_string();
         if let Some((feature, values)) = body.split_once(' ') {
             let feature = feature.to_ascii_uppercase();
             let parsed_values = values

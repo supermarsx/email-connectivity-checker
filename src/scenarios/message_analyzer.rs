@@ -1,7 +1,7 @@
 use crate::runtime::{
     ScenarioContext, ScenarioDescriptor, ScenarioResult, ScenarioRunner, StepResult, StepStatus,
 };
-use crate::scenarios::extended_checks::{validate_headers, HeaderAnalysis};
+use crate::scenarios::extended_checks::validate_headers;
 
 const INBOUND_ANALYZER_ID: &str = "message_analyzer.inbound";
 const OUTBOUND_ANALYZER_ID: &str = "message_analyzer.outbound";
@@ -109,12 +109,7 @@ impl MessageAnalyzerScenario {
         .with_metadata("spoofing_risk_score", analysis.risk_score.to_string());
 
         if !analysis.findings.is_empty() {
-            let fixes = analysis
-                .spec_ids
-                .iter()
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(",");
+            let fixes = analysis.spec_ids.to_vec().join(",");
             final_step = final_step.with_metadata("recommended_fixes", fixes);
         }
 

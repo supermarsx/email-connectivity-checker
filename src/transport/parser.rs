@@ -28,7 +28,7 @@ pub fn parse_headers(raw: &str) -> ParsedHeaders {
             break;
         }
 
-        let mut line = raw_line.to_string();
+        let line = raw_line.to_string();
         if line.starts_with(' ') || line.starts_with('\t') {
             if let Some(last) = last_key.as_mut().and_then(|idx| headers.get_mut(*idx)) {
                 last.value.push(' ');

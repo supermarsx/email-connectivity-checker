@@ -393,7 +393,7 @@ fn build_request(
     }
     if let Some(body) = body {
         request.push_str("Content-Type: text/xml; charset=utf-8\r\n");
-        request.push_str(&format!("Content-Length: {}\r\n", body.as_bytes().len()));
+        request.push_str(&format!("Content-Length: {}\r\n", body.len()));
     }
     request.push_str("\r\n");
     if let Some(body) = body {

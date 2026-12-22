@@ -5,14 +5,14 @@ use openssl::hash::MessageDigest;
 use openssl::ssl::{SslConnector, SslMethod};
 use openssl::x509::X509;
 use sha1::{Digest as Sha1Digest, Sha1};
-use sha2::{Digest as Sha2Digest, Sha256};
+use sha2::Sha256;
 use tokio::net::TcpStream;
 use tokio::time::{timeout, Duration};
 use tokio_openssl::SslStream;
 
 use super::{
     classify_io_error, is_retryable, now_ms, retry_delay_ms, AttemptMetadata, ConnectionState,
-    ErrorClass, ProbeMetadata, QueryStatus, RetryPolicy,
+    ErrorClass, QueryStatus, RetryPolicy,
 };
 
 #[derive(Debug, Clone)]
@@ -27,21 +27,11 @@ pub struct CertificateMetadata {
     pub sha1: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct TlsSessionMetadata {
     pub negotiated_protocol: Option<String>,
     pub negotiated_cipher: Option<String>,
     pub certificate: Option<CertificateMetadata>,
-}
-
-impl Default for TlsSessionMetadata {
-    fn default() -> Self {
-        Self {
-            negotiated_protocol: None,
-            negotiated_cipher: None,
-            certificate: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -229,17 +219,17 @@ async fn do_tls_connect(
     hostname: &str,
     timeout_ms: u64,
 ) -> io::Result<TlsStream> {
-    let mut builder = SslConnector::builder(SslMethod::tls())
-        .map_err(|err| io::Error::new(io::ErrorKind::Other, err.to_string()))?;
+    let builder =
+        SslConnector::builder(SslMethod::tls()).map_err(|err| io::Error::other(err.to_string()))?;
     let connector = builder.build();
     let ssl = connector
         .configure()
-        .map_err(|err| io::Error::new(io::ErrorKind::Other, err.to_string()))?
+        .map_err(|err| io::Error::other(err.to_string()))?
         .into_ssl(hostname)
-        .map_err(|err| io::Error::new(io::ErrorKind::Other, err.to_string()))?;
+        .map_err(|err| io::Error::other(err.to_string()))?;
 
-    let mut tls_stream = SslStream::new(ssl, stream)
-        .map_err(|err| io::Error::new(io::ErrorKind::Other, err.to_string()))?;
+    let mut tls_stream =
+        SslStream::new(ssl, stream).map_err(|err| io::Error::other(err.to_string()))?;
     let mut pinned = Pin::new(&mut tls_stream);
     timeout(Duration::from_millis(timeout_ms), async {
         pinned.as_mut().connect().await
@@ -259,7 +249,7 @@ fn read_session_metadata(stream: &TlsStream) -> TlsSessionMetadata {
         negotiated_protocol: stream
             .ssl()
             .selected_alpn_protocol()
-            .map(|value| String::from_utf8_lossy(&value).to_string()),
+            .map(|value| String::from_utf8_lossy(value).to_string()),
         negotiated_cipher: stream
             .ssl()
             .current_cipher()
@@ -273,12 +263,12 @@ fn parse_certificate_metadata(cert: &X509) -> Option<CertificateMetadata> {
         .subject_name()
         .entries()
         .next()
-        .and_then(|entry| entry.data().as_utf8().ok().map(|v| v.to_string()));
+        .and_then(|entry| entry.data().to_string().ok());
     let issuer = cert
         .issuer_name()
         .entries()
         .next()
-        .and_then(|entry| entry.data().as_utf8().ok().map(|v| v.to_string()));
+        .and_then(|entry| entry.data().to_string().ok());
     let serial = cert
         .serial_number()
         .to_bn()

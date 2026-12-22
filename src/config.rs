@@ -70,16 +70,12 @@ pub struct HumanLikeProfile {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[derive(Default)]
 pub enum HumanLikeMode {
     Off,
     On,
+    #[default]
     Default,
-}
-
-impl Default for HumanLikeMode {
-    fn default() -> Self {
-        Self::Default
-    }
 }
 
 impl Default for EccConfig {
@@ -113,6 +109,7 @@ impl Default for ProfileConfig {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[derive(Default)]
 pub enum ProxyMode {
     Http,
     Https,
@@ -120,13 +117,8 @@ pub enum ProxyMode {
     HttpConnect,
     Socks5,
     Socks5h,
+    #[default]
     Auto,
-}
-
-impl Default for ProxyMode {
-    fn default() -> Self {
-        Self::Auto
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -385,7 +377,7 @@ pub fn generate_default_profile_file(path: &Path) -> EccResult<()> {
     Ok(())
 }
 
-pub fn timestamped_profile_id(profile: &ProfileConfig) -> String {
+pub fn timestamped_profile_id(_profile: &ProfileConfig) -> String {
     let now = Utc::now().format("%Y%m%d%H%M%S");
     format!("ecc-profile-{}", now)
 }

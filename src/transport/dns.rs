@@ -265,10 +265,7 @@ pub async fn resolve(req: DnsResolveRequest) -> DnsResolveResult {
 }
 
 fn classify_resolve_error(err: ResolveError) -> (QueryStatus, ErrorClass) {
-    classify_io_error(&std::io::Error::new(
-        std::io::ErrorKind::Other,
-        err.to_string(),
-    ))
+    classify_io_error(&std::io::Error::other(err.to_string()))
 }
 
 fn qtype_to_label(ty: DnsRecordType) -> &'static str {

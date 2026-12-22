@@ -3,16 +3,12 @@ use chrono::{DateTime, Utc};
 use rand::{rngs::StdRng, Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
 use std::future::Future;
-use std::thread::{self, sleep};
-use std::time::Duration;
+use std::thread::{self};
 
 use crate::config::{AntiAbuseProfile, HumanLikeProfile, ProfileConfig};
-use crate::error::{EccError, EccResult};
-use crate::models::{
-    FailureObservation, HumanProbeCap, Run, RunStatus, RuntimeContext, Scenario, StepRecord,
-    StepStateKind,
-};
-use crate::retry::{self, RetryBudget, RetryPolicy};
+use crate::error::EccResult;
+use crate::models::{Run, RunStatus, Scenario, StepRecord, StepStateKind};
+use crate::retry::{RetryBudget, RetryPolicy};
 use crate::transport::RetryPolicy as TransportRetryPolicy;
 use crate::transport::{
     self, AttemptMetadata, ConnectionState, ErrorClass as TransportErrorClass,
@@ -303,14 +299,6 @@ fn apply_human_like_delay(human: &HumanLikeProfile) -> Option<u64> {
     Some(human.interval_ms + adjustment)
 }
 
-fn check_for_injected_transient_failure(step_name: &str) -> Option<EccError> {
-    if step_name.contains("auth") {
-        None
-    } else {
-        None
-    }
-}
-
 pub fn run_name(suite: &str, scenario: &str) -> String {
     format!("{}::{}", suite, scenario)
 }
@@ -410,9 +398,9 @@ pub struct ScenarioResult {
 
 impl ScenarioResult {
     pub fn new(scenario_id: &'static str, suite: &'static str, steps: Vec<StepResult>) -> Self {
-        let status = steps.iter().fold(StepStatus::Success, |status, step| {
-            status.max(step.status.clone())
-        });
+        let status = steps
+            .iter()
+            .fold(StepStatus::Success, |status, step| status.max(step.status));
         Self {
             scenario_id,
             suite,
@@ -485,7 +473,7 @@ impl AuthProfile {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ScenarioInput {
     pub tenant_domain: Option<String>,
     pub user_upn: Option<String>,
@@ -509,39 +497,12 @@ pub struct ScenarioInput {
     pub sample_id: Option<String>,
 }
 
-impl Default for ScenarioInput {
-    fn default() -> Self {
-        Self {
-            tenant_domain: None,
-            user_upn: None,
-            autodiscover_url: None,
-            exchange_host: None,
-            ews_url: None,
-            activesync_url: None,
-            rpc_url: None,
-            mapi_url: None,
-            smtp_inbound_host: None,
-            smtp_outbound_host: None,
-            pop_host: None,
-            imap_host: None,
-            auth_profile: AuthProfile::default(),
-            hybrid: false,
-            mobile_client: false,
-            inbound_headers_sample: None,
-            outbound_headers_sample: None,
-            sender_domain: None,
-            recipient_domain: None,
-            sample_id: None,
-        }
-    }
-}
-
 impl ScenarioInput {
     pub fn domain_hint(&self) -> Option<&str> {
         self.tenant_domain
             .as_deref()
-            .or_else(|| self.sender_domain.as_deref())
-            .or_else(|| self.recipient_domain.as_deref())
+            .or(self.sender_domain.as_deref())
+            .or(self.recipient_domain.as_deref())
     }
 }
 
@@ -916,7 +877,7 @@ impl ScenarioTransport {
         }
         Ok(result
             .body_snippet
-            .or_else(|| result.status_text)
+            .or(result.status_text)
             .unwrap_or_else(|| result.raw_txt.join("\n")))
     }
 

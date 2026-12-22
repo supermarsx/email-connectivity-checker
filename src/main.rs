@@ -3,7 +3,7 @@ use clap::{Parser, Subcommand};
 use config::EccConfig;
 use email_connectivity_checker::{config, error, logging, models, report, runtime};
 use error::{EccError, EccResult};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process;
 
 #[derive(Parser)]
@@ -332,7 +332,7 @@ fn config_command(cmd: &ConfigCommand) -> EccResult<()> {
             );
         }
         ConfigSubCommand::Init { file } => {
-            config::generate_default_profile_file(&file)?;
+            config::generate_default_profile_file(file)?;
             println!("default config written to {}", file.display());
         }
     }
@@ -365,7 +365,7 @@ fn parse_report_format(value: &str) -> Option<report::ReportFormat> {
     }
 }
 
-fn is_yaml_path(path: &PathBuf) -> bool {
+fn is_yaml_path(path: &Path) -> bool {
     path.extension()
         .and_then(|value| value.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml"))

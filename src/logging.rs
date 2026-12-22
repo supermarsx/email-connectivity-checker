@@ -4,16 +4,12 @@ use tracing_subscriber::{fmt, layer::SubscriberExt, util::SubscriberInitExt, Env
 
 #[derive(Debug, Clone, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
+#[derive(Default)]
 pub enum LogFormat {
+    #[default]
     Json,
     Ndjson,
     Text,
-}
-
-impl Default for LogFormat {
-    fn default() -> Self {
-        Self::Json
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -50,11 +46,9 @@ impl LoggingConfig {
 }
 
 pub fn bootstrap_logging(config: &LoggingConfig) -> EccResult<()> {
-    let filter = EnvFilter::try_new(&config.log_level).or_else(|err| {
-        Err(EccError::Config {
-            message: err.to_string(),
-            details: None,
-        })
+    let filter = EnvFilter::try_new(&config.log_level).map_err(|err| EccError::Config {
+        message: err.to_string(),
+        details: None,
     })?;
 
     let layer = match config.log_format {

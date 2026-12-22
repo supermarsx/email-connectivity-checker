@@ -16,6 +16,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
       - name: Install formatting and lint components
@@ -23,6 +25,12 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all --check
       - name: Run static checks
-        run: cargo check --all-targets
+        run: cargo check --locked --all-targets
+      - name: Run tests and linked CLI fixtures
+        run: |
+          cargo test --locked --all-targets
+          cargo build --locked --bin ectool
+          python3 tests/config_cli.py target/debug/ectool
+          python3 tests/mail_api_loopback.py target/debug/ectool
       - name: Run clippy
-        run: cargo clippy --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings

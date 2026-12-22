@@ -266,12 +266,12 @@ impl RetryBudget {
     }
 }
 
-impl ToString for BackoffStrategy {
-    fn to_string(&self) -> String {
-        match self {
-            Self::Classic => "classic".to_string(),
-            Self::CappedExponential => "capped_exponential".to_string(),
-        }
+impl std::fmt::Display for BackoffStrategy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Classic => "classic",
+            Self::CappedExponential => "capped_exponential",
+        })
     }
 }
 

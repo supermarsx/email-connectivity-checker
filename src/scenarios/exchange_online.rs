@@ -1,6 +1,6 @@
 use crate::runtime::{
-    AuthMode, AuthProfile, ScenarioContext, ScenarioDescriptor, ScenarioInput, ScenarioResult,
-    ScenarioRunner, StepResult, StepStatus,
+    AuthProfile, ScenarioContext, ScenarioDescriptor, ScenarioResult, ScenarioRunner, StepResult,
+    StepStatus,
 };
 use crate::scenarios::extended_checks::{emit_auth_matrix_step, evaluate_auth_matrix};
 use crate::transport::TcpProbe;
@@ -239,7 +239,7 @@ impl ExchangeOnlineScenario {
     fn run_activesync(&self, context: &ScenarioContext) -> Vec<StepResult> {
         let transport = &context.transport;
         let endpoint = context.input.activesync_url.clone().unwrap_or_else(|| {
-            format!("https://outlook.office365.com/Microsoft-Server-ActiveSync")
+            "https://outlook.office365.com/Microsoft-Server-ActiveSync".to_string()
         });
         let mut steps = Vec::new();
 
@@ -304,7 +304,7 @@ impl ExchangeOnlineScenario {
         steps.push(emit_auth_matrix_step(ACTIVESYNC_STEPS[3], &auth, &endpoint));
 
         match transport.http_post(&endpoint, "<?xml version=\"1.0\"?><GetServerVersion/>") {
-            Ok(body) if body.len() > 0 => steps.push(StepResult::with_status(
+            Ok(body) if !body.is_empty() => steps.push(StepResult::with_status(
                 ACTIVESYNC_STEPS[4],
                 StepStatus::Success,
                 "Execute minimal ActiveSync command",
@@ -334,7 +334,7 @@ impl ExchangeOnlineScenario {
             &endpoint,
             "<?xml version=\"1.0\"?><FolderSync><SyncKey>0</SyncKey></FolderSync>",
         ) {
-            Ok(folder_body) if folder_body.len() > 0 => {
+            Ok(folder_body) if !folder_body.is_empty() => {
                 let lower = folder_body.to_ascii_lowercase();
                 if lower.contains("foldersync")
                     || lower.contains("synckey")
@@ -620,7 +620,7 @@ impl ExchangeOnlineScenario {
 
         let mut session_details = Vec::new();
         let mut session_hint_ids = vec!["outlook.session"];
-        let mut session_spec_ids = vec!["outlook.session"];
+        let session_spec_ids = vec!["outlook.session"];
         let mut session_status = StepStatus::Success;
         let health_endpoints = [
             format!("https://{mapi_host}/health"),

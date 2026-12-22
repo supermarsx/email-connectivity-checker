@@ -81,7 +81,7 @@ pub async fn connect(config: &TcpConnectConfig) -> TcpConnectProbe {
 
         match connect_result {
             Ok(Ok(mut opened)) => {
-                let mut stream = opened.stream;
+                let stream = opened.stream;
                 let _ = stream.set_nodelay(true);
                 let addr = stream.peer_addr().ok();
                 attempts.push(AttemptMetadata::record(
@@ -264,9 +264,8 @@ async fn connect_via_ssh_tunnel(config: &TcpConnectConfig) -> io::Result<OpenedT
 
     let startup_timeout = ssh.startup_timeout_ms.unwrap_or(config.timeout_ms);
     let deadline = Instant::now() + std::time::Duration::from_millis(startup_timeout);
-    let mut last_error = None;
     loop {
-        match TcpStream::connect(&endpoint).await {
+        let last_error = match TcpStream::connect(&endpoint).await {
             Ok(stream) => {
                 return Ok(OpenedTcpStream {
                     stream,
@@ -274,8 +273,8 @@ async fn connect_via_ssh_tunnel(config: &TcpConnectConfig) -> io::Result<OpenedT
                     tunnel: Some(guard),
                 });
             }
-            Err(err) => last_error = Some(err),
-        }
+            Err(err) => err,
+        };
 
         if let Some(status) = guard.exited()? {
             return Err(io::Error::new(
@@ -284,9 +283,7 @@ async fn connect_via_ssh_tunnel(config: &TcpConnectConfig) -> io::Result<OpenedT
             ));
         }
         if Instant::now() >= deadline {
-            return Err(last_error.unwrap_or_else(|| {
-                io::Error::new(io::ErrorKind::TimedOut, "ssh_tunnel_startup_timeout")
-            }));
+            return Err(last_error);
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }

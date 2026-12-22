@@ -6,8 +6,8 @@ use crate::runtime::{
 use crate::scenarios::extended_checks::{
     emit_auth_matrix_step, evaluate_auth_matrix, relay_security_hints, smtp_tls_and_auth_checks,
 };
-use crate::transport::{PopImapProbeResponse, QueryStatus, SmtpProbeResponse};
-use std::net::{IpAddr, ToSocketAddrs};
+use crate::transport::QueryStatus;
+use std::net::ToSocketAddrs;
 use tokio::runtime::Builder;
 
 const INBOUND_SMTP_ID: &str = "internet_email.inbound_smtp";
@@ -182,13 +182,13 @@ impl InternetEmailScenario {
             steps.push(evaluate_dane_tlsa(
                 INBOUND_SMTP_STEPS[5],
                 transport,
-                &domain,
+                domain,
                 25,
             ));
             steps.push(check_mta_sts_policy(
                 INBOUND_SMTP_STEPS[6],
                 transport,
-                &domain,
+                domain,
             ));
             steps.push(StepResult::with_status(
                 INBOUND_SMTP_STEPS[7],
@@ -318,13 +318,13 @@ impl InternetEmailScenario {
             steps.push(evaluate_dane_tlsa(
                 OUTBOUND_SMTP_STEPS[4],
                 transport,
-                &domain,
+                domain,
                 587,
             ));
             steps.push(check_mta_sts_policy(
                 OUTBOUND_SMTP_STEPS[5],
                 transport,
-                &domain,
+                domain,
             ));
             let (status, hint_ids, spec_ids) = relay_security_hints(
                 false,
