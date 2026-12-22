@@ -80,7 +80,7 @@ impl GuiHooks {
 impl runtime::SchedulerHooks for GuiHooks {
     fn before_run(&self, session: &runtime::RunSession) {
         self.send(WorkerEvent::Info(format!(
-            "starting {} with run id {}",
+            "preparing {} with preview id {}",
             runtime::run_name(&session.suite, &session.scenario_id),
             session.run_id
         )));
@@ -117,7 +117,7 @@ impl runtime::SchedulerHooks for GuiHooks {
 
     fn after_run(&self, _session: &runtime::RunSession, run: &models::Run) {
         self.send(WorkerEvent::Info(format!(
-            "run {} finished with {:?}",
+            "plan {} finished with {:?}",
             run.run_id, run.status
         )));
     }
@@ -258,7 +258,7 @@ impl AppState {
                 self.steps.clear();
                 self.logs.clear();
                 self.run_result = None;
-                self.status_text = String::from("check in progress");
+                self.status_text = String::from("Preparing test plan");
                 self.push_log(format!(
                     "run_id={run_id} profile={profile} suite={suite} scenario={scenario} tenant={tenant:?}"
                 ));
@@ -275,7 +275,7 @@ impl AppState {
                 self.run_result = Some(run.clone());
                 self.loading = false;
                 self.push_log(format!(
-                    "completed run {} with status {:?}",
+                    "prepared plan {} with status {:?}",
                     run.run_id, run.status
                 ));
                 let summary = run.summarize();
@@ -287,7 +287,7 @@ impl AppState {
                     summary.failed,
                     summary.skipped
                 ));
-                self.status_text = "complete".to_string();
+                self.status_text = "Plan ready: no connection attempted".to_string();
                 if let Ok(report_text) = report::serialize_report(
                     &report::emit_bundle(
                         run.clone(),
@@ -310,7 +310,7 @@ impl AppState {
             WorkerEvent::Failed(reason) => {
                 self.set_running(false);
                 self.loading = false;
-                self.status_text = "failed".to_string();
+                self.status_text = "Could not prepare test plan".to_string();
                 self.push_log(format!("failed: {reason}"));
             }
             WorkerEvent::Info(msg) => self.push_log(msg),
@@ -335,7 +335,7 @@ impl EccGui {
             return;
         }
         self.state.loading = true;
-        self.state.status_text = "starting".to_string();
+        self.state.status_text = "Preparing test plan".to_string();
 
         let Some(config) = self.state.config.clone() else {
             self.state.status_text = "missing config".to_string();
@@ -367,7 +367,7 @@ impl EccGui {
         self.state.run_result = None;
         self.state.logs.clear();
         self.state.push_log(format!(
-            "launching suite={suite} scenario={scenario} tenant={tenant:?}"
+            "previewing suite={suite} scenario={scenario} tenant={tenant:?}"
         ));
 
         let run_id = format!("gui-{}", Utc::now().timestamp_millis());
@@ -396,20 +396,18 @@ impl EccGui {
                 Ok(event) => self.state.apply_event(event),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
-                    self.state.set_running(false);
-                    self.state.loading = false;
-                    self.state.status_text = String::from("worker disconnected");
-                    break;
+                    if self.state.running || self.state.loading {
+                        self.state
+                            .apply_event(WorkerEvent::Failed("preview worker disconnected".into()));
+                    }
+                    return;
                 }
             }
         }
         self.state.events_rx = Some(rx);
     }
-}
 
-impl App for EccGui {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut EframeFrame) {
-        self.poll_worker_events();
+    fn draw(&mut self, ctx: &egui::Context) {
         ctx.request_repaint_after(Duration::from_millis(PROFILE_REFRESH_INTERVAL_MS));
         configure_style(ctx);
 
@@ -428,7 +426,10 @@ impl App for EccGui {
                 );
 
                 ui.add_space(8.0);
-                glass_card(ui, "Run Console", |ui| {
+                glass_card(ui, "Test Plan Preview", |ui| {
+                    ui.label("Preview only. This screen does not connect to mail services.");
+                    ui.label("For live EWS, JMAP, or Graph probes, use ectool mail-api.");
+                    ui.label("EWS probe authentication: none or bearer token. No NTLM or Basic.");
                     ui.horizontal(|ui| {
                         ui.label("State:");
                         ui.strong(self.state.status_text.as_str());
@@ -436,49 +437,19 @@ impl App for EccGui {
                             ui.spinner();
                         }
                     });
-                    if !self.state.run_result.is_none() {
-                        if let Some(summary) = self.state.summarize() {
-                            ui.label(format!(
-                                "Summary: total={} success={} warning={} fail={} skipped={}",
-                                summary.total,
-                                summary.success,
-                                summary.warning,
-                                summary.failed,
-                                summary.skipped
-                            ));
-                            ui.label(format!(
-                                "Run time: {} ms",
-                                self.state
-                                    .elapsed_ms()
-                                    .map(|value| value.to_string())
-                                    .unwrap_or_else(|| "n/a".to_string())
-                            ));
-                        }
+                    if let Some(summary) = self.state.summarize() {
                         ui.label(format!(
-                            "Latest status: {:?}",
-                            self.state.run_result.as_ref().map(|run| &run.status)
+                            "Planned steps: {}. Not executed: {}.",
+                            summary.total, summary.skipped
+                        ));
+                        ui.label(format!(
+                            "Preview time: {} ms",
+                            self.state
+                                .elapsed_ms()
+                                .map(|value| value.to_string())
+                                .unwrap_or_else(|| "n/a".to_string())
                         ));
                     }
-                    let progress = if self.state.running {
-                        (self.state.steps.len() as f32 / 7.0).min(1.0)
-                    } else if let Some(run) = &self.state.run_result {
-                        let summary = run.summarize();
-                        if summary.total == 0 {
-                            1.0
-                        } else {
-                            (summary.success + summary.warning + summary.failed + summary.skipped)
-                                as f32
-                                / summary.total as f32
-                        }
-                    } else {
-                        0.0
-                    };
-                    ui.add(
-                        egui::ProgressBar::new(progress.clamp(0.0, 1.0))
-                            .show_percentage()
-                            .animate(true),
-                    );
-                    ui.label(format!("progress: {} step updates", self.state.steps.len()));
                 });
                 ui.add_space(12.0);
 
@@ -535,7 +506,7 @@ impl App for EccGui {
                                 .add_enabled(
                                     self.state.is_ready(),
                                     egui::Button::new(
-                                        RichText::new("Run")
+                                        RichText::new("Preview test plan")
                                             .color(Color32::from_rgb(255, 255, 255)),
                                     )
                                     .min_size(egui::vec2(ui.available_width(), 36.0)),
@@ -548,7 +519,7 @@ impl App for EccGui {
 
                         ui.end_row();
 
-                        glass_card(ui, "Progress & Logs", |ui| {
+                        glass_card(ui, "Planned Steps & Logs", |ui| {
                             ui.heading("Steps");
                             egui::ScrollArea::vertical()
                                 .max_height(220.0)
@@ -602,6 +573,13 @@ impl App for EccGui {
                     });
             });
         });
+    }
+}
+
+impl App for EccGui {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut EframeFrame) {
+        self.poll_worker_events();
+        self.draw(ctx);
     }
 }
 
@@ -669,4 +647,63 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| Ok(Box::new(EccGui::new(cc)))),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ews_preview_never_reports_connectivity_or_loses_completion_on_disconnect() {
+        let config = EccConfig::default();
+        let mut gui = EccGui {
+            state: AppState::new(),
+        };
+        let (sender, receiver) = mpsc::channel();
+        gui.state.events_rx = Some(receiver);
+        gui.state.loading = true;
+
+        execute_run_in_worker(
+            config,
+            "default".into(),
+            "exchange-online".into(),
+            "ews".into(),
+            None,
+            sender,
+        )
+        .expect("EWS plan preview");
+
+        gui.poll_worker_events();
+
+        assert_eq!(gui.state.status_text, "Plan ready: no connection attempted");
+        let summary = gui.state.summarize().expect("preview result");
+        assert!(summary.total > 0);
+        assert_eq!(summary.total, summary.skipped);
+        assert_eq!(summary.success, 0);
+        assert!(gui.state.events_rx.is_none());
+        assert!(!gui.state.running);
+        assert!(!gui.state.loading);
+
+        let ctx = egui::Context::default();
+        let rendered = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 1000.0),
+                )),
+                ..Default::default()
+            },
+            |ctx| gui.draw(ctx),
+        );
+        let visible_text: Vec<_> = rendered
+            .shapes
+            .iter()
+            .filter_map(|shape| match &shape.shape {
+                egui::Shape::Text(text) => Some(text.galley.job.text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(visible_text.contains(&"Plan ready: no connection attempted"));
+        assert!(visible_text.contains(&"Planned steps: 7. Not executed: 7."));
+    }
 }
