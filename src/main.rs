@@ -1,13 +1,17 @@
-use email_connectivity_checker::{config, error, logging, models, report, runtime};
 use chrono::Utc;
 use clap::{Parser, Subcommand};
 use config::EccConfig;
+use email_connectivity_checker::{config, error, logging, models, report, runtime};
 use error::{EccError, EccResult};
 use std::path::PathBuf;
 use std::process;
 
 #[derive(Parser)]
-#[command(name = "ectool", version, about = "Email Connectivity Checker foundation CLI")]
+#[command(
+    name = "ectool",
+    version,
+    about = "Email Connectivity Checker foundation CLI"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -115,10 +119,7 @@ enum ReportSubCommand {
         format: Option<report::ReportFormat>,
     },
     /// compare two reports
-    Diff {
-        left: PathBuf,
-        right: PathBuf,
-    },
+    Diff { left: PathBuf, right: PathBuf },
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -154,17 +155,40 @@ fn run() -> EccResult<()> {
     logging::init_trace_fields();
 
     match &args.command {
-        Command::MailApi { protocol, endpoint, token_stdin } => {
+        Command::MailApi {
+            protocol,
+            endpoint,
+            token_stdin,
+        } => {
             use std::io::{IsTerminal, Read};
             let mut raw = String::new();
             if *token_stdin {
                 if std::io::stdin().is_terminal() {
                     return Err(EccError::Config {message:"Pipe a token from your credential manager; interactive echo is not supported".into(),details:None});
                 }
-                std::io::stdin().take(16385).read_to_string(&mut raw).map_err(|_| EccError::Config {message:"Could not read token".into(),details:None})?;
-                if raw.len()>16384 { return Err(EccError::Config {message:"Token input exceeds 16 KiB".into(),details:None}); }
+                std::io::stdin()
+                    .take(16385)
+                    .read_to_string(&mut raw)
+                    .map_err(|_| EccError::Config {
+                        message: "Could not read token".into(),
+                        details: None,
+                    })?;
+                if raw.len() > 16384 {
+                    return Err(EccError::Config {
+                        message: "Token input exceeds 16 KiB".into(),
+                        details: None,
+                    });
+                }
             }
-            let msg=email_connectivity_checker::mail_api::check(*protocol,endpoint.as_deref(),token_stdin.then(||raw.trim_end_matches(['\r','\n']))).map_err(|s|EccError::Transport{message:s.into(),code:None})?;
+            let msg = email_connectivity_checker::mail_api::check(
+                *protocol,
+                endpoint.as_deref(),
+                token_stdin.then(|| raw.trim_end_matches(['\r', '\n'])),
+            )
+            .map_err(|s| EccError::Transport {
+                message: s.into(),
+                code: None,
+            })?;
             println!("{msg}");
         }
         Command::Run(cmd) => run_command(&config, &args, cmd)?,
@@ -212,7 +236,9 @@ fn run_command(config: &EccConfig, cli: &Cli, cmd: &RunCommand) -> EccResult<()>
         println!("report written to {}", path.display());
     }
     if !matches!(run.status, models::RunStatus::Success) {
-        return Err(EccError::Aborted { message: "No verified connectivity success; see the report.".into() });
+        return Err(EccError::Aborted {
+            message: "No verified connectivity success; see the report.".into(),
+        });
     }
     Ok(())
 }
@@ -273,7 +299,9 @@ fn batch_command(config: &EccConfig, cmd: &BatchCommand) -> EccResult<()> {
         let _ = report::write_report(&bundle, report::ReportFormat::Json, None)?;
     }
     if !verified_all {
-        return Err(EccError::Aborted { message: "Batch contains no verified success for one or more requested runs.".into() });
+        return Err(EccError::Aborted {
+            message: "Batch contains no verified success for one or more requested runs.".into(),
+        });
     }
     Ok(())
 }

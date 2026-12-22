@@ -8,19 +8,11 @@ use tokio::net::TcpStream;
 use tokio::time::{timeout, Duration};
 use url::Url;
 
-use crate::config::{ProxyMode, ProxyProfile, SshTunnelProfile, TransportProfile};
 use super::{
-    AttemptMetadata,
-    ConnectionState,
-    ErrorClass,
-    ProbeMetadata,
-    QueryStatus,
-    RetryPolicy,
-    classify_io_error,
-    is_retryable,
-    now_ms,
-    retry_delay_ms,
+    classify_io_error, is_retryable, now_ms, retry_delay_ms, AttemptMetadata, ConnectionState,
+    ErrorClass, ProbeMetadata, QueryStatus, RetryPolicy,
 };
+use crate::config::{ProxyMode, ProxyProfile, SshTunnelProfile, TransportProfile};
 
 #[derive(Debug, Clone)]
 pub struct TcpConnectConfig {
@@ -81,7 +73,11 @@ pub async fn connect(config: &TcpConnectConfig) -> TcpConnectProbe {
 
     for attempt in 1..=config.retry.max_attempts {
         let started = now_ms();
-        let connect_result = timeout(Duration::from_millis(config.timeout_ms), connect_once(config)).await;
+        let connect_result = timeout(
+            Duration::from_millis(config.timeout_ms),
+            connect_once(config),
+        )
+        .await;
 
         match connect_result {
             Ok(Ok(mut opened)) => {
@@ -128,7 +124,10 @@ pub async fn connect(config: &TcpConnectConfig) -> TcpConnectProbe {
                     Some(err.to_string()),
                 ));
 
-                if attempt >= config.retry.max_attempts || !config.retry.enabled || !is_retryable(class) {
+                if attempt >= config.retry.max_attempts
+                    || !config.retry.enabled
+                    || !is_retryable(class)
+                {
                     return TcpConnectProbe {
                         result: TcpConnectResult::failure(
                             status,
@@ -316,7 +315,9 @@ fn start_ssh_tunnel(
     let mut cmd = Command::new(command);
     cmd.arg("-N")
         .arg("-L")
-        .arg(format!("{bind_host}:{bind_port}:{target_host}:{target_port}"))
+        .arg(format!(
+            "{bind_host}:{bind_port}:{target_host}:{target_port}"
+        ))
         .arg("-p")
         .arg(ssh.jump_port.to_string())
         .arg("-o")
@@ -497,7 +498,10 @@ async fn read_until_headers(stream: &mut TcpStream, timeout_ms: u64) -> io::Resu
             break;
         }
         if buf.len() > 16_384 {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "headers_too_large"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "headers_too_large",
+            ));
         }
     }
     Ok(String::from_utf8_lossy(&buf).to_string())
@@ -515,9 +519,16 @@ async fn socks5_connect(
     greeting.extend_from_slice(methods);
     stream.write_all(&greeting).await?;
     let mut selected = [0_u8; 2];
-    timeout(Duration::from_millis(config.timeout_ms), stream.read_exact(&mut selected)).await??;
+    timeout(
+        Duration::from_millis(config.timeout_ms),
+        stream.read_exact(&mut selected),
+    )
+    .await??;
     if selected[0] != 0x05 || selected[1] == 0xff {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "socks5_no_acceptable_auth"));
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "socks5_no_acceptable_auth",
+        ));
     }
     if selected[1] == 0x02 {
         socks5_username_password_auth(&mut stream, config.timeout_ms, proxy).await?;
@@ -528,7 +539,11 @@ async fn socks5_connect(
     stream.write_all(&request).await?;
 
     let mut head = [0_u8; 4];
-    timeout(Duration::from_millis(config.timeout_ms), stream.read_exact(&mut head)).await??;
+    timeout(
+        Duration::from_millis(config.timeout_ms),
+        stream.read_exact(&mut head),
+    )
+    .await??;
     if head[0] != 0x05 || head[1] != 0x00 {
         return Err(io::Error::new(
             io::ErrorKind::ConnectionRefused,
@@ -547,7 +562,10 @@ async fn socks5_username_password_auth(
     let username = proxy.username.as_deref().unwrap_or("");
     let password = proxy.password.as_deref().unwrap_or("");
     if username.len() > u8::MAX as usize || password.len() > u8::MAX as usize {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "socks5_credentials_too_long"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "socks5_credentials_too_long",
+        ));
     }
     let mut frame = vec![0x01, username.len() as u8];
     frame.extend_from_slice(username.as_bytes());
@@ -555,9 +573,16 @@ async fn socks5_username_password_auth(
     frame.extend_from_slice(password.as_bytes());
     stream.write_all(&frame).await?;
     let mut response = [0_u8; 2];
-    timeout(Duration::from_millis(timeout_ms), stream.read_exact(&mut response)).await??;
+    timeout(
+        Duration::from_millis(timeout_ms),
+        stream.read_exact(&mut response),
+    )
+    .await??;
     if response != [0x01, 0x00] {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "socks5_auth_failed"));
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "socks5_auth_failed",
+        ));
     }
     Ok(())
 }
@@ -585,7 +610,10 @@ async fn append_socks5_address(
 
 fn append_socks5_domain(request: &mut Vec<u8>, host: &str) -> io::Result<()> {
     if host.len() > u8::MAX as usize {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "socks5_domain_too_long"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "socks5_domain_too_long",
+        ));
     }
     request.push(0x03);
     request.push(host.len() as u8);
@@ -623,18 +651,35 @@ async fn read_socks5_bound_address(
         0x01 => 4,
         0x03 => {
             let mut len = [0_u8; 1];
-            timeout(Duration::from_millis(timeout_ms), stream.read_exact(&mut len)).await??;
+            timeout(
+                Duration::from_millis(timeout_ms),
+                stream.read_exact(&mut len),
+            )
+            .await??;
             len[0] as usize
         }
         0x04 => 16,
-        _ => return Err(io::Error::new(io::ErrorKind::InvalidData, "socks5_invalid_atyp")),
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "socks5_invalid_atyp",
+            ))
+        }
     };
     let mut rest = vec![0_u8; len + 2];
-    timeout(Duration::from_millis(timeout_ms), stream.read_exact(&mut rest)).await??;
+    timeout(
+        Duration::from_millis(timeout_ms),
+        stream.read_exact(&mut rest),
+    )
+    .await??;
     Ok(())
 }
 
-pub async fn write_all(stream: &mut TcpStream, timeout_ms: u64, bytes: &[u8]) -> std::io::Result<()> {
+pub async fn write_all(
+    stream: &mut TcpStream,
+    timeout_ms: u64,
+    bytes: &[u8],
+) -> std::io::Result<()> {
     timeout(Duration::from_millis(timeout_ms), stream.write_all(bytes)).await?
 }
 

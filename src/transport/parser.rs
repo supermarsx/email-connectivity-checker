@@ -58,4 +58,3 @@ pub fn parse_headers(raw: &str) -> ParsedHeaders {
 
     ParsedHeaders { headers }
 }
-

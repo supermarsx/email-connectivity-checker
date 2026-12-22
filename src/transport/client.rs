@@ -48,7 +48,10 @@ impl TransportClient {
         let result = self.block_on(resolve(DnsResolveRequest {
             name: host.to_string(),
             record_types: vec![DnsRecordType::Cname],
-            timeout_ms: self.profile.default_dns_timeout_ms.unwrap_or(self.timeout_ms),
+            timeout_ms: self
+                .profile
+                .default_dns_timeout_ms
+                .unwrap_or(self.timeout_ms),
             retry: self.retry,
         }));
         if result.query_status != QueryStatus::Success {
@@ -66,7 +69,10 @@ impl TransportClient {
         let result = self.block_on(resolve(DnsResolveRequest {
             name: domain.to_string(),
             record_types: vec![DnsRecordType::Mx],
-            timeout_ms: self.profile.default_dns_timeout_ms.unwrap_or(self.timeout_ms),
+            timeout_ms: self
+                .profile
+                .default_dns_timeout_ms
+                .unwrap_or(self.timeout_ms),
             retry: self.retry,
         }));
         if result.query_status != QueryStatus::Success {
@@ -108,7 +114,8 @@ impl TransportClient {
         };
 
         let tls_retry = single_attempt_retry(self.retry);
-        let (tls_result, session) = self.block_on(tls_connect(stream, host, self.timeout_ms, tls_retry));
+        let (tls_result, session) =
+            self.block_on(tls_connect(stream, host, self.timeout_ms, tls_retry));
         let Some(session) = session else {
             let _ = tls_result;
             return Ok(TcpProbe {
@@ -206,7 +213,12 @@ impl TransportClient {
         })
     }
 
-    fn http_request(&self, method: &str, url: &str, body: Option<String>) -> TransportResult<String> {
+    fn http_request(
+        &self,
+        method: &str,
+        url: &str,
+        body: Option<String>,
+    ) -> TransportResult<String> {
         let result = self.block_on(http_probe(HttpRequest {
             url: url.to_string(),
             method: method.to_string(),
@@ -259,5 +271,6 @@ fn parse_mx_record(value: &str) -> Option<(u16, String)> {
 }
 
 fn response_code(line: Option<&str>) -> Option<u16> {
-    line.and_then(|line| line.get(..3)).and_then(|code| code.parse().ok())
+    line.and_then(|line| line.get(..3))
+        .and_then(|code| code.parse().ok())
 }

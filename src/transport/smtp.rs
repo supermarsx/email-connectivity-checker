@@ -5,7 +5,7 @@ use super::{
     AttemptMetadata, ConnectionState, ErrorClass, ProbeMetadata, QueryStatus, RetryPolicy,
 };
 use crate::config::TransportProfile;
-use crate::transport::tcp::{read_banner, read_line, BannerResult, TcpConnectConfig, connect};
+use crate::transport::tcp::{connect, read_banner, read_line, BannerResult, TcpConnectConfig};
 
 #[derive(Debug, Clone)]
 pub struct SmtpProbeConfig {
@@ -190,7 +190,9 @@ pub async fn probe(config: &SmtpProbeConfig) -> SmtpProbeResult {
     }
 }
 
-fn parse_extensions(lines: &[String]) -> (HashMap<String, Vec<String>>, Vec<String>, Vec<String>, bool) {
+fn parse_extensions(
+    lines: &[String],
+) -> (HashMap<String, Vec<String>>, Vec<String>, Vec<String>, bool) {
     let mut extensions = HashMap::new();
     let mut capabilities = Vec::new();
     let mut auth = Vec::new();
@@ -202,7 +204,10 @@ fn parse_extensions(lines: &[String]) -> (HashMap<String, Vec<String>>, Vec<Stri
         let mut body = line[4..].trim().to_string();
         if let Some((feature, values)) = body.split_once(' ') {
             let feature = feature.to_ascii_uppercase();
-            let parsed_values = values.split_whitespace().map(|v| v.to_string()).collect::<Vec<_>>();
+            let parsed_values = values
+                .split_whitespace()
+                .map(|v| v.to_string())
+                .collect::<Vec<_>>();
             if feature == "AUTH" {
                 auth.extend(parsed_values.clone());
             }

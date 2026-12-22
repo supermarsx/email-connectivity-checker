@@ -3,12 +3,12 @@ use tokio::time::{timeout, Duration};
 use url::Url;
 
 use super::{
-    AttemptMetadata, ConnectionState, ErrorClass, ProbeMetadata, QueryStatus, RetryPolicy, now_ms,
+    now_ms, AttemptMetadata, ConnectionState, ErrorClass, ProbeMetadata, QueryStatus, RetryPolicy,
 };
 use crate::config::TransportProfile;
 use crate::transport::parser::parse_headers;
-use crate::transport::tls::{connect as tls_connect, TlsSessionMetadata};
 use crate::transport::tcp::{connect, TcpConnectConfig};
+use crate::transport::tls::{connect as tls_connect, TlsSessionMetadata};
 
 #[derive(Debug, Clone)]
 pub struct HttpRequest {
@@ -104,7 +104,13 @@ pub async fn probe(request: HttpRequest) -> HttpProbeResult {
     let host = parsed.host_str().unwrap_or_default().to_string();
     let port = parsed.port().unwrap_or(if is_https { 443 } else { 80 });
     let path = path_and_query(&parsed);
-    let payload = build_request(&parsed, &request.method, &request.headers, &path, request.body.as_deref());
+    let payload = build_request(
+        &parsed,
+        &request.method,
+        &request.headers,
+        &path,
+        request.body.as_deref(),
+    );
 
     let mut tcp = connect(&TcpConnectConfig {
         host: host.clone(),
@@ -324,7 +330,9 @@ fn parse_http_payload(
         body_snippet: body.map(|body| {
             if body.len() > 1_024 {
                 let mut end = 1_024;
-                while !body.is_char_boundary(end) { end -= 1; }
+                while !body.is_char_boundary(end) {
+                    end -= 1;
+                }
                 body[..end].to_string()
             } else {
                 body.to_string()

@@ -1,20 +1,12 @@
-use hickory_resolver::TokioAsyncResolver;
-use hickory_resolver::proto::rr::RecordType;
 use hickory_resolver::config::{ResolverConfig, ResolverOpts};
 use hickory_resolver::error::ResolveError;
+use hickory_resolver::proto::rr::RecordType;
+use hickory_resolver::TokioAsyncResolver;
 use tokio::time::{timeout, Duration};
 
 use super::{
-    AttemptMetadata,
-    ConnectionState,
-    ErrorClass,
-    ProbeMetadata,
-    QueryStatus,
-    RetryPolicy,
-    classify_io_error,
-    is_retryable,
-    now_ms,
-    retry_delay_ms,
+    classify_io_error, is_retryable, now_ms, retry_delay_ms, AttemptMetadata, ConnectionState,
+    ErrorClass, ProbeMetadata, QueryStatus, RetryPolicy,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -152,9 +144,7 @@ pub async fn resolve(req: DnsResolveRequest) -> DnsResolveResult {
                         }
                     }
                     DnsRecordType::Tlsa => {
-                        let lookup = resolver
-                            .lookup(req.name.as_str(), RecordType::TLSA)
-                            .await?;
+                        let lookup = resolver.lookup(req.name.as_str(), RecordType::TLSA).await?;
                         for record in lookup.iter() {
                             let value = record.to_string();
                             batch_records.push(ResolvedRecord {
@@ -166,7 +156,9 @@ pub async fn resolve(req: DnsResolveRequest) -> DnsResolveResult {
                         }
                     }
                     DnsRecordType::Cname => {
-                        let lookup = resolver.lookup(req.name.as_str(), RecordType::CNAME).await?;
+                        let lookup = resolver
+                            .lookup(req.name.as_str(), RecordType::CNAME)
+                            .await?;
                         for record in lookup.iter() {
                             let value = record.to_string();
                             batch_records.push(ResolvedRecord {
@@ -273,7 +265,10 @@ pub async fn resolve(req: DnsResolveRequest) -> DnsResolveResult {
 }
 
 fn classify_resolve_error(err: ResolveError) -> (QueryStatus, ErrorClass) {
-    classify_io_error(&std::io::Error::new(std::io::ErrorKind::Other, err.to_string()))
+    classify_io_error(&std::io::Error::new(
+        std::io::ErrorKind::Other,
+        err.to_string(),
+    ))
 }
 
 fn qtype_to_label(ty: DnsRecordType) -> &'static str {

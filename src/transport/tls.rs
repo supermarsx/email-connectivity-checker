@@ -11,8 +11,8 @@ use tokio::time::{timeout, Duration};
 use tokio_openssl::SslStream;
 
 use super::{
-    AttemptMetadata, ConnectionState, ErrorClass, QueryStatus, RetryPolicy, ProbeMetadata, classify_io_error,
-    is_retryable, now_ms, retry_delay_ms,
+    classify_io_error, is_retryable, now_ms, retry_delay_ms, AttemptMetadata, ConnectionState,
+    ErrorClass, ProbeMetadata, QueryStatus, RetryPolicy,
 };
 
 #[derive(Debug, Clone)]
@@ -224,7 +224,11 @@ pub async fn connect(
     )
 }
 
-async fn do_tls_connect(stream: TcpStream, hostname: &str, timeout_ms: u64) -> io::Result<TlsStream> {
+async fn do_tls_connect(
+    stream: TcpStream,
+    hostname: &str,
+    timeout_ms: u64,
+) -> io::Result<TlsStream> {
     let mut builder = SslConnector::builder(SslMethod::tls())
         .map_err(|err| io::Error::new(io::ErrorKind::Other, err.to_string()))?;
     let connector = builder.build();
@@ -237,20 +241,29 @@ async fn do_tls_connect(stream: TcpStream, hostname: &str, timeout_ms: u64) -> i
     let mut tls_stream = SslStream::new(ssl, stream)
         .map_err(|err| io::Error::new(io::ErrorKind::Other, err.to_string()))?;
     let mut pinned = Pin::new(&mut tls_stream);
-    timeout(Duration::from_millis(timeout_ms), async { pinned.as_mut().connect().await })
-        .await
-        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "tls_handshake_timeout"))?.map_err(io::Error::other)?;
+    timeout(Duration::from_millis(timeout_ms), async {
+        pinned.as_mut().connect().await
+    })
+    .await
+    .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "tls_handshake_timeout"))?
+    .map_err(io::Error::other)?;
     Ok(tls_stream)
 }
 
 fn read_session_metadata(stream: &TlsStream) -> TlsSessionMetadata {
-    let cert = stream.ssl().peer_certificate().and_then(|cert| parse_certificate_metadata(&cert));
+    let cert = stream
+        .ssl()
+        .peer_certificate()
+        .and_then(|cert| parse_certificate_metadata(&cert));
     TlsSessionMetadata {
         negotiated_protocol: stream
             .ssl()
             .selected_alpn_protocol()
             .map(|value| String::from_utf8_lossy(&value).to_string()),
-        negotiated_cipher: stream.ssl().current_cipher().map(|cipher| cipher.name().to_string()),
+        negotiated_cipher: stream
+            .ssl()
+            .current_cipher()
+            .map(|cipher| cipher.name().to_string()),
         certificate: cert,
     }
 }
@@ -290,8 +303,12 @@ fn parse_certificate_metadata(cert: &X509) -> Option<CertificateMetadata> {
         not_before: Some(cert.not_before().to_string()),
         not_after: Some(cert.not_after().to_string()),
         san_dns_names,
-        sha256: der.as_ref().and_then(|value| hash_message_digest(value, MessageDigest::sha256())),
-        sha1: der.as_ref().and_then(|value| hash_message_digest(value, MessageDigest::sha1())),
+        sha256: der
+            .as_ref()
+            .and_then(|value| hash_message_digest(value, MessageDigest::sha256())),
+        sha1: der
+            .as_ref()
+            .and_then(|value| hash_message_digest(value, MessageDigest::sha1())),
     })
 }
 

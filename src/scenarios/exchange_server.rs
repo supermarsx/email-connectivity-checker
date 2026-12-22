@@ -61,8 +61,7 @@ impl ExchangeServerScenario {
                 id: AUTODISCOVER_ID,
                 suite: "exchange_server",
                 name: "Exchange Server Autodiscover",
-                description:
-                    "Validate on-prem Autodiscover path selection and endpoint metadata.",
+                description: "Validate on-prem Autodiscover path selection and endpoint metadata.",
                 required_step_ids: AUTODISCOVER_STEPS,
             },
             ExchangeServerScenario::ActiveSync => &ScenarioDescriptor {
@@ -202,7 +201,11 @@ impl ExchangeServerScenario {
             &decision,
             &endpoint,
         ));
-        if !context.input.auth_profile.is_mode_allowed(context.input.auth_profile.preferred) {
+        if !context
+            .input
+            .auth_profile
+            .is_mode_allowed(context.input.auth_profile.preferred)
+        {
             steps.push(StepResult::with_status(
                 "exchange.server.autodiscover.missing_auth_override",
                 StepStatus::Warning,
@@ -394,7 +397,10 @@ impl ExchangeServerScenario {
             "Availability",
             "Automatic replies",
             "Impersonation",
-        ].iter().enumerate() {
+        ]
+        .iter()
+        .enumerate()
+        {
             steps.push(StepResult::with_status(
                 EWS_STEPS[index + 2],
                 StepStatus::Skipped,
@@ -475,18 +481,17 @@ impl ExchangeServerScenario {
         }
 
         let decision = evaluate_auth_matrix(&context.input, OUTLOOK_ID, &host);
-        steps.push(emit_auth_matrix_step(
-            OUTLOOK_STEPS[3],
-            &decision,
-            &host,
-        ));
+        steps.push(emit_auth_matrix_step(OUTLOOK_STEPS[3], &decision, &host));
 
         let mut session_details = Vec::new();
         let mut session_hints = vec!["outlook.redirect"];
         let mut session_status = StepStatus::Success;
 
         match transport.http_get(&rpc_endpoint) {
-            Ok(resp) => session_details.push(format!("rpc profile endpoint returned {} bytes", resp.len())),
+            Ok(resp) => session_details.push(format!(
+                "rpc profile endpoint returned {} bytes",
+                resp.len()
+            )),
             Err(err) => {
                 session_status = StepStatus::Warning;
                 session_hints.push("outlook.redirect.http_fail");
@@ -494,7 +499,10 @@ impl ExchangeServerScenario {
             }
         }
         match transport.http_get(&mapi_endpoint) {
-            Ok(resp) => session_details.push(format!("mapi profile endpoint returned {} bytes", resp.len())),
+            Ok(resp) => session_details.push(format!(
+                "mapi profile endpoint returned {} bytes",
+                resp.len()
+            )),
             Err(err) => {
                 session_status = StepStatus::Warning;
                 session_hints.push("outlook.redirect.http_fail");

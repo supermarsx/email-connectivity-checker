@@ -9,16 +9,16 @@ use std::time::Duration;
 use crate::config::{AntiAbuseProfile, HumanLikeProfile, ProfileConfig};
 use crate::error::{EccError, EccResult};
 use crate::models::{
-    FailureObservation, HumanProbeCap, Run, RunStatus, RuntimeContext, Scenario, StepRecord, StepStateKind,
-
+    FailureObservation, HumanProbeCap, Run, RunStatus, RuntimeContext, Scenario, StepRecord,
+    StepStateKind,
 };
 use crate::retry::{self, RetryBudget, RetryPolicy};
+use crate::transport::RetryPolicy as TransportRetryPolicy;
 use crate::transport::{
     self, AttemptMetadata, ConnectionState, ErrorClass as TransportErrorClass,
     PopImapProbeResponse, QueryStatus, SmtpProbeResponse, TcpProbe, TransportError,
     TransportResult,
 };
-use crate::transport::RetryPolicy as TransportRetryPolicy;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -64,7 +64,15 @@ pub struct RunSession {
 }
 
 impl RunSession {
-    pub fn new(run_id: impl Into<String>, suite: impl Into<String>, scenario_id: impl Into<String>, tenant: Option<String>, requested_by: Option<String>, profile: ProfileConfig, mode: RunMode) -> Self {
+    pub fn new(
+        run_id: impl Into<String>,
+        suite: impl Into<String>,
+        scenario_id: impl Into<String>,
+        tenant: Option<String>,
+        requested_by: Option<String>,
+        profile: ProfileConfig,
+        mode: RunMode,
+    ) -> Self {
         let retry_budget_ms = profile.retry.max_retry_window_ms;
         Self {
             run_id: run_id.into(),
@@ -252,19 +260,29 @@ mod plan_evidence_tests {
     #[test]
     fn preview_is_not_mailbox_evidence() {
         let mut session = RunSession::new(
-            "fixture", "exchange-online", "ews", None, None,
-            ProfileConfig::default(), RunMode::Single,
+            "fixture",
+            "exchange-online",
+            "ews",
+            None,
+            None,
+            ProfileConfig::default(),
+            RunMode::Single,
         );
         let run = execute_run(
-            &mut session, RunPlan::default_for("exchange-online", "ews"), &NoopHooks,
-        ).unwrap();
+            &mut session,
+            RunPlan::default_for("exchange-online", "ews"),
+            &NoopHooks,
+        )
+        .unwrap();
         assert!(matches!(run.status, RunStatus::Warning));
         assert_eq!(session.attempts, 0);
         assert_eq!(run.steps.len(), 7);
-        assert!(run.steps.iter().all(|step|
-            matches!(step.status, StepStatus::Skipped) &&
-            step.protocol_summary.as_deref() == Some("Plan only: no protocol operation executed")
-        ));
+        assert!(run
+            .steps
+            .iter()
+            .all(|step| matches!(step.status, StepStatus::Skipped)
+                && step.protocol_summary.as_deref()
+                    == Some("Plan only: no protocol operation executed")));
     }
 }
 
@@ -303,7 +321,10 @@ pub fn build_default_scenario(suite: &str, scenario: &str) -> Scenario {
         suite: suite.to_string(),
         name: format!("{} {}", suite, scenario),
         version: Some(env!("CARGO_PKG_VERSION").to_string()),
-        prerequisites: vec!["validate_inputs".to_string(), "resolve_endpoints".to_string()],
+        prerequisites: vec![
+            "validate_inputs".to_string(),
+            "resolve_endpoints".to_string(),
+        ],
         notes: Some("auto-generated scaffold scenario".to_string()),
     }
 }
@@ -389,9 +410,9 @@ pub struct ScenarioResult {
 
 impl ScenarioResult {
     pub fn new(scenario_id: &'static str, suite: &'static str, steps: Vec<StepResult>) -> Self {
-        let status = steps
-            .iter()
-            .fold(StepStatus::Success, |status, step| status.max(step.status.clone()));
+        let status = steps.iter().fold(StepStatus::Success, |status, step| {
+            status.max(step.status.clone())
+        });
         Self {
             scenario_id,
             suite,
@@ -615,7 +636,11 @@ impl ScenarioTransport {
     }
 
     pub fn resolve_cname(&self, host: &str) -> TransportResult<Vec<String>> {
-        self.resolve_records("dns.cname", host, vec![transport::dns::DnsRecordType::Cname])
+        self.resolve_records(
+            "dns.cname",
+            host,
+            vec![transport::dns::DnsRecordType::Cname],
+        )
     }
 
     pub fn resolve_mx(&self, domain: &str) -> TransportResult<Vec<String>> {
@@ -691,7 +716,9 @@ impl ScenarioTransport {
             ));
         }
 
-        let metadata = session.map(|session| session.metadata).unwrap_or(tls_result.metadata);
+        let metadata = session
+            .map(|session| session.metadata)
+            .unwrap_or(tls_result.metadata);
         let cert_common_name = metadata
             .certificate
             .as_ref()
@@ -848,7 +875,11 @@ impl ScenarioTransport {
                 &result.raw_txt,
             ));
         }
-        Ok(result.records.into_iter().map(|record| record.value).collect())
+        Ok(result
+            .records
+            .into_iter()
+            .map(|record| record.value)
+            .collect())
     }
 
     fn http_request(
@@ -867,11 +898,7 @@ impl ScenarioTransport {
             retry: self.options.retry,
             body: body.map(str::to_owned),
             headers: body
-                .map(|_body| {
-                    vec![
-                        ("Content-Type".to_string(), "text/xml".to_string()),
-                    ]
-                })
+                .map(|_body| vec![("Content-Type".to_string(), "text/xml".to_string())])
                 .unwrap_or_default(),
         };
         let result = self.block_on(async move { transport::http::probe(request).await })?;
@@ -934,7 +961,9 @@ impl ScenarioTransport {
                     .map(|runtime| runtime.block_on(future))
             })
             .join()
-            .map_err(|_| TransportError::new("transport.runtime", "transport worker panicked".to_string()))?;
+            .map_err(|_| {
+                TransportError::new("transport.runtime", "transport worker panicked".to_string())
+            })?;
         }
 
         tokio::runtime::Builder::new_current_thread()

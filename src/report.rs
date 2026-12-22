@@ -4,8 +4,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 use std::fs;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
@@ -38,10 +38,12 @@ impl Report {
 
 pub fn serialize_report(report: &Report, format: ReportFormat) -> EccResult<String> {
     match format {
-        ReportFormat::Json => serde_json::to_string_pretty(report).map_err(|err| EccError::Config {
-            message: err.to_string(),
-            details: None,
-        }),
+        ReportFormat::Json => {
+            serde_json::to_string_pretty(report).map_err(|err| EccError::Config {
+                message: err.to_string(),
+                details: None,
+            })
+        }
         ReportFormat::Yaml => serde_yaml::to_string(report).map_err(|err| EccError::Config {
             message: err.to_string(),
             details: None,
@@ -73,7 +75,13 @@ pub fn write_report(
     output: Option<PathBuf>,
 ) -> EccResult<PathBuf> {
     let rendered = serialize_report(report, format)?;
-    let target = output.unwrap_or_else(|| PathBuf::from(format!("run-{}.{}", report.run.run_id, extension_for(format))));
+    let target = output.unwrap_or_else(|| {
+        PathBuf::from(format!(
+            "run-{}.{}",
+            report.run.run_id,
+            extension_for(format)
+        ))
+    });
     fs::write(&target, rendered)?;
     Ok(target)
 }
@@ -94,7 +102,11 @@ pub fn run_diff(left: &Run, right: &Run) -> String {
     out.push_str(&format!("right={}\n", right.run_id));
     out.push_str(&format!("left_status={:?}\n", left.status));
     out.push_str(&format!("right_status={:?}\n", right.status));
-    out.push_str(&format!("left_steps={} right_steps={}\n", left.steps.len(), right.steps.len()));
+    out.push_str(&format!(
+        "left_steps={} right_steps={}\n",
+        left.steps.len(),
+        right.steps.len()
+    ));
     out
 }
 
@@ -120,7 +132,10 @@ fn status_badge(status: &StepStatus) -> &'static str {
 fn render_markdown(report: &Report) -> String {
     let mut out = String::new();
     out.push_str(&format!("# ECC Report {}\n\n", report.run.run_id));
-    out.push_str(&format!("Suite: {}  \nScenario: {}  \n", report.run.suite, report.run.scenario_id));
+    out.push_str(&format!(
+        "Suite: {}  \nScenario: {}  \n",
+        report.run.suite, report.run.scenario_id
+    ));
     out.push_str(&format!("Status: {:?}\n\n", report.run.status));
     out.push_str("| Step | Status | Duration |\n| --- | --- | --- |\n");
     for step in &report.run.steps {
@@ -136,7 +151,10 @@ fn render_markdown(report: &Report) -> String {
 
 // All dynamic strings here are inserted into HTML text nodes, never attributes.
 fn escape_html_text(value: &str) -> String {
-    value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 fn render_html(report: &Report) -> String {
@@ -189,14 +207,20 @@ fn step_status_row(step: &StepRecord) -> String {
     let error = step.error_code.clone().unwrap_or_else(|| "-".to_string());
     format!(
         "<tr><td>{}</td><td class=\"{}\">{}</td><td>{}</td><td>{}</td></tr>",
-        escape_html_text(&step.name), cls, cls, step.duration_ms, escape_html_text(&error)
+        escape_html_text(&step.name),
+        cls,
+        cls,
+        step.duration_ms,
+        escape_html_text(&error)
     )
 }
 
 pub fn emit_bundle(run: Run, notes: Vec<String>, metadata: BTreeMap<String, String>) -> Report {
     let mut report = Report::new(run);
     report.metadata = metadata;
-    report.metadata.insert("notes".to_string(), json!(notes).to_string());
+    report
+        .metadata
+        .insert("notes".to_string(), json!(notes).to_string());
     report
 }
 
@@ -208,13 +232,27 @@ mod tests {
     #[test]
     fn report_labels_are_html_text() {
         let label = "R&D <test>";
-        let mut run = Run::from_metadata(label.into(),label.into(),label.into(),None,None,"test".into());
-        let mut step = StepRecord::with_correlation("fixture",StepStateKind::Assert,1,"fixture","fixture",StepStatus::Skipped);
-        step.name=label.into();
-        step.error_code=Some(label.into());
+        let mut run = Run::from_metadata(
+            label.into(),
+            label.into(),
+            label.into(),
+            None,
+            None,
+            "test".into(),
+        );
+        let mut step = StepRecord::with_correlation(
+            "fixture",
+            StepStateKind::Assert,
+            1,
+            "fixture",
+            "fixture",
+            StepStatus::Skipped,
+        );
+        step.name = label.into();
+        step.error_code = Some(label.into());
         run.steps.push(step);
-        let html=render_html(&Report::new(run));
-        assert_eq!(html.matches("R&amp;D &lt;test&gt;").count(),5);
+        let html = render_html(&Report::new(run));
+        assert_eq!(html.matches("R&amp;D &lt;test&gt;").count(), 5);
         assert!(!html.contains("<test>"));
     }
 }

@@ -50,14 +50,16 @@ impl LoggingConfig {
 }
 
 pub fn bootstrap_logging(config: &LoggingConfig) -> EccResult<()> {
-    let filter = EnvFilter::try_new(&config.log_level)
-        .or_else(|err| Err(EccError::Config { message: err.to_string(), details: None }))?;
+    let filter = EnvFilter::try_new(&config.log_level).or_else(|err| {
+        Err(EccError::Config {
+            message: err.to_string(),
+            details: None,
+        })
+    })?;
 
     let layer = match config.log_format {
         LogFormat::Text => fmt::layer().with_target(true).with_thread_ids(true).boxed(),
-        LogFormat::Json | LogFormat::Ndjson => {
-            fmt::layer().json().flatten_event(true).boxed()
-        }
+        LogFormat::Json | LogFormat::Ndjson => fmt::layer().json().flatten_event(true).boxed(),
     };
 
     tracing_subscriber::registry()
@@ -72,7 +74,10 @@ pub fn bootstrap_logging(config: &LoggingConfig) -> EccResult<()> {
 }
 
 #[allow(dead_code)]
-pub fn redact_if_needed<T: serde::Serialize>(input: &T, include_sensitive: bool) -> EccResult<serde_json::Value> {
+pub fn redact_if_needed<T: serde::Serialize>(
+    input: &T,
+    include_sensitive: bool,
+) -> EccResult<serde_json::Value> {
     if include_sensitive {
         serde_json::to_value(input).map_err(|err| EccError::Config {
             message: err.to_string(),

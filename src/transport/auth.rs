@@ -30,7 +30,10 @@ pub struct OidcTokenRequest {
 
 impl OidcTokenRequest {
     pub fn as_authority(&self) -> String {
-        format!("https://login.microsoftonline.com/{}/oauth2/v2.0/token", self.tenant)
+        format!(
+            "https://login.microsoftonline.com/{}/oauth2/v2.0/token",
+            self.tenant
+        )
     }
 
     pub fn default_scope(&self) -> String {
@@ -62,7 +65,10 @@ impl AuthRequest {
     }
 
     pub fn oauth2(user: &str, token: &OAuthToken) -> Self {
-        let tokenized = format!("user={}\x01auth=Bearer {}\x01\x01", user, token.access_token);
+        let tokenized = format!(
+            "user={}\x01auth=Bearer {}\x01\x01",
+            user, token.access_token
+        );
         let encoded = general_purpose::STANDARD.encode(tokenized.as_bytes());
         Self {
             mechanism: AuthMechanism::Oauth2,
@@ -114,4 +120,3 @@ impl NtlmHandshake {
         }
     }
 }
-

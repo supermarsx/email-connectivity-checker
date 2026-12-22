@@ -1,9 +1,9 @@
 use crate::runtime::{
-    AuthProfile, AuthMode, ScenarioContext, ScenarioDescriptor, ScenarioResult, ScenarioRunner, StepResult,
-    StepStatus, ScenarioInput,
+    AuthMode, AuthProfile, ScenarioContext, ScenarioDescriptor, ScenarioInput, ScenarioResult,
+    ScenarioRunner, StepResult, StepStatus,
 };
 use crate::scenarios::extended_checks::{emit_auth_matrix_step, evaluate_auth_matrix};
-use crate::transport::{TcpProbe};
+use crate::transport::TcpProbe;
 
 const AUTODISCOVER_ID: &str = "exchange.online.autodiscover";
 const ACTIVESYNC_ID: &str = "exchange.online.activesync";
@@ -62,7 +62,8 @@ impl ExchangeOnlineScenario {
                 id: AUTODISCOVER_ID,
                 suite: "exchange_online",
                 name: "Exchange Online Autodiscover",
-                description: "Validate Autodiscover endpoints, HTTPS availability, and auth-mode selection.",
+                description:
+                    "Validate Autodiscover endpoints, HTTPS availability, and auth-mode selection.",
                 required_step_ids: AUTODISCOVER_STEPS,
             },
             ExchangeOnlineScenario::ActiveSync => &ScenarioDescriptor {
@@ -152,11 +153,9 @@ impl ExchangeOnlineScenario {
             )),
         };
 
-        let endpoint = context
-            .input
-            .autodiscover_url
-            .clone()
-            .unwrap_or_else(|| format!("https://{autodiscover_host}/autodiscover/autodiscover.xml"));
+        let endpoint = context.input.autodiscover_url.clone().unwrap_or_else(|| {
+            format!("https://{autodiscover_host}/autodiscover/autodiscover.xml")
+        });
         let probe_url = endpoint.clone();
         match transport.http_get(&probe_url) {
             Ok(payload) => {
@@ -239,11 +238,9 @@ impl ExchangeOnlineScenario {
 
     fn run_activesync(&self, context: &ScenarioContext) -> Vec<StepResult> {
         let transport = &context.transport;
-        let endpoint = context
-            .input
-            .activesync_url
-            .clone()
-            .unwrap_or_else(|| format!("https://outlook.office365.com/Microsoft-Server-ActiveSync"));
+        let endpoint = context.input.activesync_url.clone().unwrap_or_else(|| {
+            format!("https://outlook.office365.com/Microsoft-Server-ActiveSync")
+        });
         let mut steps = Vec::new();
 
         let host = if endpoint.starts_with("http") {
@@ -333,10 +330,16 @@ impl ExchangeOnlineScenario {
             )),
         }
 
-        match transport.http_post(&endpoint, "<?xml version=\"1.0\"?><FolderSync><SyncKey>0</SyncKey></FolderSync>") {
+        match transport.http_post(
+            &endpoint,
+            "<?xml version=\"1.0\"?><FolderSync><SyncKey>0</SyncKey></FolderSync>",
+        ) {
             Ok(folder_body) if folder_body.len() > 0 => {
                 let lower = folder_body.to_ascii_lowercase();
-                if lower.contains("foldersync") || lower.contains("synckey") || lower.contains("status") {
+                if lower.contains("foldersync")
+                    || lower.contains("synckey")
+                    || lower.contains("status")
+                {
                     steps.push(StepResult::with_status(
                         ACTIVESYNC_STEPS[5],
                         StepStatus::Success,
@@ -518,7 +521,10 @@ impl ExchangeOnlineScenario {
             "Availability",
             "Automatic replies",
             "Impersonation",
-        ].iter().enumerate() {
+        ]
+        .iter()
+        .enumerate()
+        {
             steps.push(StepResult::with_status(
                 EWS_STEPS[index + 2],
                 StepStatus::Skipped,
@@ -556,7 +562,11 @@ impl ExchangeOnlineScenario {
             OUTLOOK_STEPS[0],
             StepStatus::Success,
             "Discover Exchange profile",
-            format!("profile sources: autodiscover_url={:?}, domain_hint={:?}", context.input.autodiscover_url, context.input.domain_hint()),
+            format!(
+                "profile sources: autodiscover_url={:?}, domain_hint={:?}",
+                context.input.autodiscover_url,
+                context.input.domain_hint()
+            ),
             &["outlook.discover"],
             &["outlook.discover"],
         ));
@@ -601,7 +611,11 @@ impl ExchangeOnlineScenario {
             }
         }
 
-        let auth = evaluate_auth_matrix(&context.input, OUTLOOK_ID, &format!("{rpc_endpoint}|{mapi_endpoint}"));
+        let auth = evaluate_auth_matrix(
+            &context.input,
+            OUTLOOK_ID,
+            &format!("{rpc_endpoint}|{mapi_endpoint}"),
+        );
         steps.push(emit_auth_matrix_step(OUTLOOK_STEPS[3], &auth, "outlook"));
 
         let mut session_details = Vec::new();
@@ -622,9 +636,7 @@ impl ExchangeOnlineScenario {
                 }
                 Err(err) => {
                     session_status = StepStatus::Warning;
-                    session_details.push(format!(
-                        "{health_endpoint} probe failed: {err}"
-                    ));
+                    session_details.push(format!("{health_endpoint} probe failed: {err}"));
                     session_hint_ids.push("outlook.session.http_fail");
                 }
             }
@@ -695,7 +707,12 @@ fn tcp_probe_step(step_id: &'static str, probe: &TcpProbe, summary: &'static str
     let details = match &probe.tls_version {
         Some(version) => format!(
             "host={} port={} reachable={} tls={} version={} cert_cn={:?}",
-            probe.host, probe.port, probe.reachable, probe.tls_negotiated, version, probe.cert_common_name
+            probe.host,
+            probe.port,
+            probe.reachable,
+            probe.tls_negotiated,
+            version,
+            probe.cert_common_name
         ),
         None => format!(
             "host={} port={} reachable={} tls={} cert_cn={:?}",

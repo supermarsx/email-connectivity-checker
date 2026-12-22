@@ -2,9 +2,9 @@ use std::net::IpAddr;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
-use crate::transport::dns::{DnsRecordType, DnsResolveRequest, resolve};
-use crate::transport::{AttemptMetadata, ConnectionState, ErrorClass, QueryStatus, RetryPolicy};
 use super::cache::{CacheKey, TtlCache};
+use crate::transport::dns::{resolve, DnsRecordType, DnsResolveRequest};
+use crate::transport::{AttemptMetadata, ConnectionState, ErrorClass, QueryStatus, RetryPolicy};
 
 pub const DEFAULT_DNSBL_PROVIDERS: &[&str] = &[
     "zen.spamhaus.org",
@@ -116,7 +116,10 @@ fn build_lookup_domain(provider: &str, target: &IpAddr) -> String {
     match target {
         IpAddr::V4(ip) => {
             let octets = ip.octets();
-            format!("{}.{}.{}.{}.{}", octets[3], octets[2], octets[1], octets[0], provider)
+            format!(
+                "{}.{}.{}.{}.{}",
+                octets[3], octets[2], octets[1], octets[0], provider
+            )
         }
         IpAddr::V6(ip) => {
             let mut parts = Vec::with_capacity(32);
@@ -220,9 +223,7 @@ pub async fn query(
     };
 
     if let Some(cache) = cache {
-        cache
-            .put(cache_key, cached_record.clone(), ttl, 1)
-            .await;
+        cache.put(cache_key, cached_record.clone(), ttl, 1).await;
     }
 
     DnsblResult {

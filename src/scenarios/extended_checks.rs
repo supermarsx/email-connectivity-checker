@@ -37,7 +37,13 @@ pub fn evaluate_auth_matrix(
     let mut spec_ids = Vec::new();
     let mut requires_warning = false;
 
-    for mode in [preferred, AuthMode::OAuth2, AuthMode::DeviceCode, AuthMode::Basic, AuthMode::AppOnly] {
+    for mode in [
+        preferred,
+        AuthMode::OAuth2,
+        AuthMode::DeviceCode,
+        AuthMode::Basic,
+        AuthMode::AppOnly,
+    ] {
         if input.auth_profile.is_mode_allowed(mode) {
             selected_mode = mode;
             break;
@@ -56,13 +62,17 @@ pub fn evaluate_auth_matrix(
         spec_ids.push("security.mobile_legacy_auth");
     }
 
-    if input.hybrid && !input.auth_profile.allow_hybrid_fallback && selected_mode != AuthMode::OAuth2 {
+    if input.hybrid
+        && !input.auth_profile.allow_hybrid_fallback
+        && selected_mode != AuthMode::OAuth2
+    {
         requires_warning = true;
         hints.push("auth.matrix.hybrid_fallback_blocked");
         spec_ids.push("auth.matrix.hybrid_fallback_blocked");
     }
 
-    if input.auth_profile.allow_hybrid_fallback && input.hybrid && selected_mode == AuthMode::OAuth2 {
+    if input.auth_profile.allow_hybrid_fallback && input.hybrid && selected_mode == AuthMode::OAuth2
+    {
         hints.push("auth.matrix.hybrid_fallback_possible");
         spec_ids.push("auth.matrix.hybrid_fallback_possible");
     }
@@ -171,7 +181,13 @@ pub fn smtp_tls_and_auth_checks(step_id: &'static str, probe: &SmtpProbeResponse
     let mut spec_ids = Vec::new();
     let mut detail_lines = Vec::new();
 
-    detail_lines.push(format!("banner={}", probe.banner.clone().unwrap_or_else(|| "missing".to_string())));
+    detail_lines.push(format!(
+        "banner={}",
+        probe
+            .banner
+            .clone()
+            .unwrap_or_else(|| "missing".to_string())
+    ));
 
     if !probe.tls_available {
         status = StepStatus::Warning;
@@ -180,7 +196,11 @@ pub fn smtp_tls_and_auth_checks(step_id: &'static str, probe: &SmtpProbeResponse
         detail_lines.push("starttls_not_listed".to_string());
     }
 
-    if !probe.capabilities.iter().any(|entry| entry.to_ascii_lowercase().contains("8bitmime")) {
+    if !probe
+        .capabilities
+        .iter()
+        .any(|entry| entry.to_ascii_lowercase().contains("8bitmime"))
+    {
         status = status.worse(StepStatus::Warning);
         hint_ids.push("smtp.capability.8bitmime_missing");
         spec_ids.push("smtp.capability.8bitmime_missing");
@@ -274,7 +294,10 @@ pub fn validate_headers(
     let mut spec_ids = Vec::new();
     let mut auth_snapshot = String::new();
 
-    let received_count = headers.iter().filter(|(name, _)| name == "received").count();
+    let received_count = headers
+        .iter()
+        .filter(|(name, _)| name == "received")
+        .count();
     if received_count == 0 {
         status = StepStatus::Warning;
         risk_score = risk_score.saturating_add(20);

@@ -71,9 +71,7 @@ impl From<std::io::Error> for EccError {
 impl EccError {
     pub fn error_class(&self) -> ErrorClass {
         match self {
-            Self::Input { .. } | Self::Config { .. } | Self::Aborted { .. } => {
-                ErrorClass::Config
-            }
+            Self::Input { .. } | Self::Config { .. } | Self::Aborted { .. } => ErrorClass::Config,
             Self::Policy { .. } => ErrorClass::Policy,
             Self::AbuseGuard { .. } => ErrorClass::AbuseGuard,
             Self::Auth { .. } | Self::Timeout { .. } | Self::Transport { .. } => {
@@ -84,7 +82,10 @@ impl EccError {
     }
 
     pub fn is_retryable(&self) -> bool {
-        matches!(self.error_class(), ErrorClass::Transient | ErrorClass::External)
+        matches!(
+            self.error_class(),
+            ErrorClass::Transient | ErrorClass::External
+        )
     }
 
     pub fn normalized_code(&self) -> String {
@@ -95,12 +96,10 @@ impl EccError {
             Self::Transport { code, .. } => code
                 .clone()
                 .unwrap_or_else(|| "transport.unclassified".to_owned()),
-            Self::Auth { code, .. } => code
+            Self::Auth { code, .. } => code.clone().unwrap_or_else(|| "auth.failure".to_owned()),
+            Self::Timeout { code, .. } => code
                 .clone()
-                .unwrap_or_else(|| "auth.failure".to_owned()),
-            Self::Timeout { code, .. } => {
-                code.clone().unwrap_or_else(|| "transport.timeout".to_owned())
-            }
+                .unwrap_or_else(|| "transport.timeout".to_owned()),
             Self::Policy { code, .. } => {
                 code.clone().unwrap_or_else(|| "policy.blocked".to_owned())
             }

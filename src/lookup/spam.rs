@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 
-use crate::transport::{AttemptMetadata, ConnectionState, ErrorClass, QueryStatus, RetryPolicy};
 use super::dnsbl::{query as dnsbl_query, DnsblCache};
+use crate::transport::{AttemptMetadata, ConnectionState, ErrorClass, QueryStatus, RetryPolicy};
 
 #[derive(Debug, Clone)]
 pub struct SpamCheckRequest {

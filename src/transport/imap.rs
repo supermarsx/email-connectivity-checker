@@ -1,8 +1,10 @@
 use tokio::io::AsyncWriteExt;
 
-use super::{AttemptMetadata, ConnectionState, ErrorClass, ProbeMetadata, QueryStatus, RetryPolicy};
+use super::{
+    AttemptMetadata, ConnectionState, ErrorClass, ProbeMetadata, QueryStatus, RetryPolicy,
+};
 use crate::config::TransportProfile;
-use crate::transport::tcp::{read_banner, read_line, BannerResult, TcpConnectConfig, connect};
+use crate::transport::tcp::{connect, read_banner, read_line, BannerResult, TcpConnectConfig};
 
 #[derive(Debug, Clone)]
 pub struct ImapProbeConfig {
@@ -39,7 +41,12 @@ pub struct ImapProbeResult {
 }
 
 impl ImapProbeResult {
-    fn failure(status: QueryStatus, class: ErrorClass, note: String, attempts: Vec<AttemptMetadata>) -> Self {
+    fn failure(
+        status: QueryStatus,
+        class: ErrorClass,
+        note: String,
+        attempts: Vec<AttemptMetadata>,
+    ) -> Self {
         Self {
             query_status: status,
             ttl: None,
@@ -105,10 +112,7 @@ pub async fn probe(config: &ImapProbeConfig) -> ImapProbeResult {
         }
     };
 
-    if let Err(err) = stream
-        .write_all(b"A001 CAPABILITY\r\n")
-        .await
-    {
+    if let Err(err) = stream.write_all(b"A001 CAPABILITY\r\n").await {
         return ImapProbeResult::failure(
             QueryStatus::ProtocolError,
             ErrorClass::Transient,

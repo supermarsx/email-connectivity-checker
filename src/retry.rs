@@ -123,7 +123,9 @@ pub struct RetryAttempt {
 pub fn classify_error_code(code: &str) -> ErrorClass {
     if code.starts_with("smtp.") || code.starts_with("tls.") || code.starts_with("dns.") {
         ErrorClass::Transient
-    } else if code.starts_with("policy.") || code.starts_with("abuse.") || code == "security.user_enumeration"
+    } else if code.starts_with("policy.")
+        || code.starts_with("abuse.")
+        || code == "security.user_enumeration"
     {
         ErrorClass::Policy
     } else if code.starts_with("config.") || code == "input.invalid" {
@@ -151,7 +153,9 @@ pub fn is_retryable(error: &EccError, policy: &RetryPolicy) -> bool {
         return false;
     }
     let class = classify_error(error);
-    class == ErrorClass::Transient || class == ErrorClass::External || class == ErrorClass::AbuseGuard
+    class == ErrorClass::Transient
+        || class == ErrorClass::External
+        || class == ErrorClass::AbuseGuard
         || policy.retryable_error_classes.contains(&class)
 }
 
@@ -160,8 +164,8 @@ fn jittered_delay(attempt: u32, policy: &RetryPolicy, deterministic_seed: Option
         return policy.base_delay_ms;
     }
 
-    let mut raw_delay = (policy.base_delay_ms as f64
-        * policy.backoff_multiplier.powi((attempt - 1) as i32)) as u64;
+    let mut raw_delay =
+        (policy.base_delay_ms as f64 * policy.backoff_multiplier.powi((attempt - 1) as i32)) as u64;
     let max_delay = policy.max_delay_ms;
     if raw_delay > max_delay {
         raw_delay = max_delay;
@@ -178,7 +182,9 @@ fn jittered_delay(attempt: u32, policy: &RetryPolicy, deterministic_seed: Option
             }
             JitterMode::Equal => {
                 let jitter = rng.gen_range(0..=jitter_limit * 2);
-                raw_delay.saturating_sub(jitter_limit).saturating_add(jitter)
+                raw_delay
+                    .saturating_sub(jitter_limit)
+                    .saturating_add(jitter)
             }
         }
     };
@@ -275,10 +281,10 @@ pub fn track_attempt(
     error: Option<&EccError>,
 ) -> EccResult<RetryAttempt> {
     budget.register_attempt();
-    let code = error.map(|e| e.normalized_code()).unwrap_or_else(|| "transport.ok".to_string());
-    let class = error
-        .map(classify_error)
-        .unwrap_or(ErrorClass::External);
+    let code = error
+        .map(|e| e.normalized_code())
+        .unwrap_or_else(|| "transport.ok".to_string());
+    let class = error.map(classify_error).unwrap_or(ErrorClass::External);
     let decision = match error {
         Some(err) => compute_retry_decision(policy, budget, err, None)?,
         None => RetryDecision {

@@ -1,10 +1,10 @@
 pub mod exchange_online;
 pub mod exchange_server;
+pub mod extended_checks;
 pub mod internet_email;
 pub mod message_analyzer;
-pub mod extended_checks;
 
-use crate::runtime::{ScenarioDescriptor, ScenarioRunner, ScenarioResult};
+use crate::runtime::{ScenarioDescriptor, ScenarioResult, ScenarioRunner};
 
 #[derive(Clone, Copy, Debug)]
 pub enum ScenarioKind {
@@ -35,16 +35,12 @@ const REGISTRY: &[ScenarioRegistryEntry] = &[
     ScenarioRegistryEntry {
         kind: ScenarioKind::ExchangeOnlineAutodiscover,
         descriptor: exchange_online::ExchangeOnlineScenario::Autodiscover.descriptor(),
-        factory: || {
-            Box::new(exchange_online::ExchangeOnlineScenario::Autodiscover)
-        },
+        factory: || Box::new(exchange_online::ExchangeOnlineScenario::Autodiscover),
     },
     ScenarioRegistryEntry {
         kind: ScenarioKind::ExchangeOnlineActiveSync,
         descriptor: exchange_online::ExchangeOnlineScenario::ActiveSync.descriptor(),
-        factory: || {
-            Box::new(exchange_online::ExchangeOnlineScenario::ActiveSync)
-        },
+        factory: || Box::new(exchange_online::ExchangeOnlineScenario::ActiveSync),
     },
     ScenarioRegistryEntry {
         kind: ScenarioKind::ExchangeOnlineEws,
@@ -54,9 +50,7 @@ const REGISTRY: &[ScenarioRegistryEntry] = &[
     ScenarioRegistryEntry {
         kind: ScenarioKind::ExchangeOnlineOutlook,
         descriptor: exchange_online::ExchangeOnlineScenario::OutlookConnectivity.descriptor(),
-        factory: || {
-            Box::new(exchange_online::ExchangeOnlineScenario::OutlookConnectivity)
-        },
+        factory: || Box::new(exchange_online::ExchangeOnlineScenario::OutlookConnectivity),
     },
     ScenarioRegistryEntry {
         kind: ScenarioKind::ExchangeServerAutodiscover,
@@ -115,7 +109,10 @@ pub fn registry() -> &'static [ScenarioRegistryEntry] {
 }
 
 pub fn scenario_by_id(id: &str) -> Option<Box<dyn ScenarioRunner>> {
-    REGISTRY.iter().find(|entry| entry.descriptor.id == id).map(|entry| (entry.factory)())
+    REGISTRY
+        .iter()
+        .find(|entry| entry.descriptor.id == id)
+        .map(|entry| (entry.factory)())
 }
 
 pub fn scenario_kind(id: &str) -> Option<ScenarioKind> {

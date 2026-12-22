@@ -38,11 +38,7 @@ impl MessageAnalyzerScenario {
         }
     }
 
-    fn analyzer_step(
-        &self,
-        context: &ScenarioContext,
-        section: &'static str,
-    ) -> Vec<StepResult> {
+    fn analyzer_step(&self, context: &ScenarioContext, section: &'static str) -> Vec<StepResult> {
         let sample = if matches!(self, MessageAnalyzerScenario::Inbound) {
             context
                 .input
@@ -91,10 +87,7 @@ impl MessageAnalyzerScenario {
                 ANALYZER_STEPS[1],
                 analysis.status,
                 "Validate MIME and header structure",
-                format!(
-                    "spoofing_risk_score={}",
-                    analysis.risk_score,
-                ),
+                format!("spoofing_risk_score={}", analysis.risk_score,),
                 &analysis.spec_ids,
                 &analysis.spec_ids,
             )
@@ -147,6 +140,9 @@ impl ScenarioRunner for MessageAnalyzerScenario {
 
 impl MessageAnalyzerScenario {
     pub const fn all() -> &'static [MessageAnalyzerScenario] {
-        &[MessageAnalyzerScenario::Inbound, MessageAnalyzerScenario::Outbound]
+        &[
+            MessageAnalyzerScenario::Inbound,
+            MessageAnalyzerScenario::Outbound,
+        ]
     }
 }

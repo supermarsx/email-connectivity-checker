@@ -5,7 +5,7 @@ use std::time::Duration;
 use chrono::Utc;
 use eframe::egui::{self, Color32, Frame, RichText};
 use eframe::{App, Frame as EframeFrame};
-use email_connectivity_checker::{config::EccConfig, models, runtime, report};
+use email_connectivity_checker::{config::EccConfig, models, report, runtime};
 
 const PROFILE_REFRESH_INTERVAL_MS: u64 = 250;
 const MAX_LOG_LINES: usize = 200;
@@ -27,7 +27,7 @@ const SCENARIO_PRESETS: [&str; 6] = [
     "full",
 ];
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct StepProgress {
     sequence: u32,
     step_id: String,
@@ -118,8 +118,7 @@ impl runtime::SchedulerHooks for GuiHooks {
     fn after_run(&self, _session: &runtime::RunSession, run: &models::Run) {
         self.send(WorkerEvent::Info(format!(
             "run {} finished with {:?}",
-            run.run_id,
-            run.status
+            run.run_id, run.status
         )));
     }
 }
@@ -183,7 +182,7 @@ impl AppState {
 impl AppState {
     fn new() -> Self {
         let mut selected_profile = String::from("default");
-        let (config, status_text, profile_options) = match EccConfig::load(None) {
+        let (config, status_text, mut profile_options) = match EccConfig::load(None) {
             Ok(config) => {
                 let mut profile_options: Vec<String> = config.profiles.keys().cloned().collect();
                 if profile_options.is_empty() {
@@ -199,7 +198,7 @@ impl AppState {
             }
             Err(err) => {
                 let fallback = EccConfig::default();
-                let mut profile_options: Vec<String> = fallback.profiles.keys().cloned().collect();
+                let profile_options: Vec<String> = fallback.profiles.keys().cloned().collect();
                 if !profile_options.contains(&selected_profile) {
                     selected_profile = profile_options
                         .first()
@@ -276,8 +275,7 @@ impl AppState {
                 self.loading = false;
                 self.push_log(format!(
                     "completed run {} with status {:?}",
-                    run.run_id,
-                    run.status
+                    run.run_id, run.status
                 ));
                 let summary = run.summarize();
                 self.push_log(format!(
@@ -290,7 +288,11 @@ impl AppState {
                 ));
                 self.status_text = "complete".to_string();
                 if let Some(report_text) = report::serialize_report(
-                    &report::emit_bundle(run.clone(), Vec::new(), std::collections::BTreeMap::new()),
+                    &report::emit_bundle(
+                        run.clone(),
+                        Vec::new(),
+                        std::collections::BTreeMap::new(),
+                    ),
                     report::ReportFormat::Json,
                 )
                 .ok()
@@ -375,7 +377,9 @@ impl EccGui {
             tenant: tenant.clone(),
         });
         thread::spawn(move || {
-            if let Err(reason) = execute_run_in_worker(config, profile, suite, scenario, tenant, tx.clone()) {
+            if let Err(reason) =
+                execute_run_in_worker(config, profile, suite, scenario, tenant, tx.clone())
+            {
                 let _ = tx.send(WorkerEvent::Failed(reason));
                 return;
             }
@@ -411,11 +415,7 @@ impl App for EccGui {
         egui::CentralPanel::default().show(ctx, |ui| {
             let full = ui.max_rect();
             let painter = ui.painter();
-            painter.rect_filled(
-                full,
-                0.0,
-                Color32::from_rgba_unmultiplied(12, 16, 27, 230),
-            );
+            painter.rect_filled(full, 0.0, Color32::from_rgba_unmultiplied(12, 16, 27, 230));
 
             egui::ScrollArea::both().show(ui, |ui| {
                 ui.add_space(12.0);
@@ -439,7 +439,11 @@ impl App for EccGui {
                         if let Some(summary) = self.state.summarize() {
                             ui.label(format!(
                                 "Summary: total={} success={} warning={} fail={} skipped={}",
-                                summary.total, summary.success, summary.warning, summary.failed, summary.skipped
+                                summary.total,
+                                summary.success,
+                                summary.warning,
+                                summary.failed,
+                                summary.skipped
                             ));
                             ui.label(format!(
                                 "Run time: {} ms",
@@ -449,7 +453,10 @@ impl App for EccGui {
                                     .unwrap_or_else(|| "n/a".to_string())
                             ));
                         }
-                        ui.label(format!("Latest status: {:?}", self.state.run_result.as_ref().map(|run| &run.status)));
+                        ui.label(format!(
+                            "Latest status: {:?}",
+                            self.state.run_result.as_ref().map(|run| &run.status)
+                        ));
                     }
                     let progress = if self.state.running {
                         (self.state.steps.len() as f32 / 7.0).min(1.0)
@@ -458,7 +465,8 @@ impl App for EccGui {
                         if summary.total == 0 {
                             1.0
                         } else {
-                            (summary.success + summary.warning + summary.failed + summary.skipped) as f32
+                            (summary.success + summary.warning + summary.failed + summary.skipped)
+                                as f32
                                 / summary.total as f32
                         }
                     } else {
@@ -526,7 +534,8 @@ impl App for EccGui {
                                 .add_enabled(
                                     self.state.is_ready(),
                                     egui::Button::new(
-                                        RichText::new("Run").color(Color32::from_rgb(255, 255, 255)),
+                                        RichText::new("Run")
+                                            .color(Color32::from_rgb(255, 255, 255)),
                                     )
                                     .min_size(egui::vec2(ui.available_width(), 36.0)),
                                 )
@@ -558,7 +567,10 @@ impl App for EccGui {
                                                 ui.label(RichText::new(marker).size(14.0));
                                                 ui.label(format!(
                                                     "{} [{}] attempt={} dur={}ms",
-                                                    step.name, step.step_id, step.attempts, step.duration_ms
+                                                    step.name,
+                                                    step.step_id,
+                                                    step.attempts,
+                                                    step.duration_ms
                                                 ));
                                                 if let Some(error_code) = &step.error_code {
                                                     ui.label(format!("({error_code})"));
@@ -600,9 +612,7 @@ fn execute_run_in_worker(
     tenant: Option<String>,
     sender: Sender<WorkerEvent>,
 ) -> Result<(), String> {
-    let profile = config
-        .resolve_profile(Some(profile_name.as_str()))
-        .clone();
+    let profile = config.resolve_profile(Some(profile_name.as_str())).clone();
     let mut session = runtime::RunSession::new(
         format!("run-{}", Utc::now().timestamp_millis()),
         suite.clone(),
@@ -613,7 +623,7 @@ fn execute_run_in_worker(
         runtime::RunMode::Single,
     );
     let plan = runtime::RunPlan::default_for(&suite, &scenario);
-    let hooks = GuiHooks::new(sender);
+    let hooks = GuiHooks::new(sender.clone());
     let run = runtime::execute_run(&mut session, plan, &hooks).map_err(|err| err.to_string())?;
     sender
         .send(WorkerEvent::Completed(run))
@@ -636,9 +646,12 @@ fn glass_card<R>(ui: &mut egui::Ui, title: &str, add_content: R)
 where
     R: FnOnce(&mut egui::Ui),
 {
-    let frame = Frame::none()
+    let frame = Frame::new()
         .fill(Color32::from_rgba_unmultiplied(20, 28, 48, 200))
-        .stroke(egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(180, 200, 255, 70)));
+        .stroke(egui::Stroke::new(
+            1.0_f32,
+            Color32::from_rgba_unmultiplied(180, 200, 255, 70),
+        ));
     frame.show(ui, |ui| {
         ui.vertical(|ui| {
             ui.heading(RichText::new(title).color(Color32::from_rgb(222, 232, 255)));
@@ -648,11 +661,11 @@ where
     });
 }
 
-fn main() {
+fn main() -> eframe::Result {
     let options = eframe::NativeOptions::default();
-    let _ = eframe::run_native(
+    eframe::run_native(
         "ECC GUI",
         options,
-        Box::new(|cc| Box::new(EccGui::new(cc))),
-    );
+        Box::new(|cc| Ok(Box::new(EccGui::new(cc)))),
+    )
 }

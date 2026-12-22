@@ -1,10 +1,12 @@
-use crate::runtime::{
-    ScenarioContext, ScenarioDescriptor, ScenarioResult, ScenarioRunner, ScenarioTransport, StepResult,
-    StepStatus,
-};
-use crate::scenarios::extended_checks::{evaluate_auth_matrix, emit_auth_matrix_step, relay_security_hints, smtp_tls_and_auth_checks};
-use crate::transport::{PopImapProbeResponse, QueryStatus, SmtpProbeResponse};
 use crate::lookup::dnsbl;
+use crate::runtime::{
+    ScenarioContext, ScenarioDescriptor, ScenarioResult, ScenarioRunner, ScenarioTransport,
+    StepResult, StepStatus,
+};
+use crate::scenarios::extended_checks::{
+    emit_auth_matrix_step, evaluate_auth_matrix, relay_security_hints, smtp_tls_and_auth_checks,
+};
+use crate::transport::{PopImapProbeResponse, QueryStatus, SmtpProbeResponse};
 use std::net::{IpAddr, ToSocketAddrs};
 use tokio::runtime::Builder;
 
@@ -151,7 +153,10 @@ impl InternetEmailScenario {
         };
 
         if let Some(probe) = &probe {
-            let greeting = probe.banner.clone().unwrap_or_else(|| "missing".to_string());
+            let greeting = probe
+                .banner
+                .clone()
+                .unwrap_or_else(|| "missing".to_string());
             steps.push(StepResult::with_status(
                 INBOUND_SMTP_STEPS[2],
                 if probe.banner.is_some() {
@@ -288,7 +293,11 @@ impl InternetEmailScenario {
             let has_tls = probe.tls_available;
             steps.push(StepResult::with_status(
                 OUTBOUND_SMTP_STEPS[2],
-                if has_tls { StepStatus::Success } else { StepStatus::Warning },
+                if has_tls {
+                    StepStatus::Success
+                } else {
+                    StepStatus::Warning
+                },
                 "Execute EHLO on outbound edge",
                 format!("ehlo capabilities={:?}", probe.capabilities),
                 &["smtp.ehlo"],
@@ -296,7 +305,11 @@ impl InternetEmailScenario {
             ));
             steps.push(StepResult::with_status(
                 OUTBOUND_SMTP_STEPS[3],
-                if has_tls { StepStatus::Success } else { StepStatus::Warning },
+                if has_tls {
+                    StepStatus::Success
+                } else {
+                    StepStatus::Warning
+                },
                 "TLS policy validation",
                 "TLS policy is represented via EHLO and STARTTLS advert checks",
                 &["smtp.tls.min_protocol"],
@@ -419,11 +432,7 @@ impl InternetEmailScenario {
             ));
         }
         let decision = evaluate_auth_matrix(&context.input, POP3_ID, &host);
-        steps.push(emit_auth_matrix_step(
-            POP3_STEPS[4],
-            &decision,
-            &host,
-        ));
+        steps.push(emit_auth_matrix_step(POP3_STEPS[4], &decision, &host));
         if probe.is_some() {
             steps.push(StepResult::with_status(
                 POP3_STEPS[5],
@@ -620,11 +629,7 @@ fn dnsbl_reputation_probe(
             }
         } else {
             unreliable.push(result.provider.as_str());
-            format!(
-                "{}={:?}",
-                result.provider,
-                result.query_status
-            )
+            format!("{}={:?}", result.provider, result.query_status)
         };
         summary.push(result_line);
         if !result.raw_txt.is_empty() {
@@ -676,7 +681,9 @@ fn dnsbl_reputation_probe(
     spec_ids.push("dnsbl.provider_not_listed");
     (
         StepStatus::Success,
-        format!("DNSBL provider checks for {host} ({ip}) reported clean on {provider_count} providers"),
+        format!(
+            "DNSBL provider checks for {host} ({ip}) reported clean on {provider_count} providers"
+        ),
         hint_ids,
         spec_ids,
     )
@@ -728,7 +735,10 @@ fn evaluate_dane_tlsa(
         }
     }
 
-    details.push(format!("TLSA records discovered for {dns_name}: {}", parsed.len()));
+    details.push(format!(
+        "TLSA records discovered for {dns_name}: {}",
+        parsed.len()
+    ));
     if invalid_records > 0 {
         status = status.worse(StepStatus::Warning);
         hint_ids.push("dane.tlsa.invalid");
@@ -742,7 +752,10 @@ fn evaluate_dane_tlsa(
         spec_ids.push("dane.tlsa.missing");
         details.push("no_tlsa_records_found".to_string());
     } else {
-        let strict_count = parsed.iter().filter(|record| record.cert_usage >= 2).count();
+        let strict_count = parsed
+            .iter()
+            .filter(|record| record.cert_usage >= 2)
+            .count();
         let optional_count = parsed.len() - strict_count;
         if strict_count > 0 {
             hint_ids.push("dane.tlsa.strict");
@@ -756,10 +769,7 @@ fn evaluate_dane_tlsa(
         }
         details.push(format!(
             "first_record={}-{}-{} {}",
-            parsed[0].cert_usage,
-            parsed[0].selector,
-            parsed[0].matching_type,
-            parsed[0].hash_data
+            parsed[0].cert_usage, parsed[0].selector, parsed[0].matching_type, parsed[0].hash_data
         ));
     }
 
@@ -841,15 +851,14 @@ fn check_mta_sts_policy(
         }
     }
 
-    let policy_text = match transport.http_get(&format!(
-        "https://{policy_domain}/.well-known/mta-sts.txt"
-    )) {
+    let policy_url = format!("https://{policy_domain}/.well-known/mta-sts.txt");
+    let policy_text = match transport.http_get(&policy_url) {
         Ok(text) => text,
         Err(err) => {
             status = status.worse(StepStatus::Warning);
             hint_ids.push("mtasts.policy.fetch_failed");
             spec_ids.push("mtasts.policy.fetch_failed");
-            details.push(format!("policy fetch failed for https://{policy_domain}/.well-known/mta-sts.txt: {err}"));
+            details.push(format!("policy fetch failed for {policy_url}: {err}"));
             String::new()
         }
     };
@@ -873,7 +882,10 @@ fn check_mta_sts_policy(
     if let Some(policy) = policy {
         details.push(format!(
             "policy_version={}",
-            policy.version.clone().unwrap_or_else(|| "unknown".to_string())
+            policy
+                .version
+                .clone()
+                .unwrap_or_else(|| "unknown".to_string())
         ));
         if let Some(mode) = policy.mode {
             let mode = mode.to_ascii_lowercase();
