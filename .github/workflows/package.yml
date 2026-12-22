@@ -58,6 +58,28 @@ jobs:
         run: |
           set -euo pipefail
           test "$(rustc --version --verbose | sed -n 's/^host: //p')" = "$TARGET"
+      - name: Select native Windows Perl for vendored OpenSSL
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # Git Bash may otherwise put its limited MSYS Perl first.
+          $candidates = @(
+            "${env:SystemDrive}\Strawberry\perl\bin\perl.exe"
+            (Get-Command perl.exe -All -CommandType Application -ErrorAction SilentlyContinue).Source
+          ) | Where-Object { $_ -and (Test-Path -LiteralPath $_ -PathType Leaf) } | Select-Object -Unique
+          $selected = $null
+          foreach ($candidate in $candidates) {
+            & $candidate -MLocale::Maketext::Simple -MIPC::Cmd -e 'exit($^O =~ /^MSWin32$/ ? 0 : 1)'
+            if ($LASTEXITCODE -eq 0) {
+              $selected = $candidate
+              break
+            }
+          }
+          if (-not $selected) {
+            throw 'No native Windows Perl with the modules required by vendored OpenSSL was found.'
+          }
+          "OPENSSL_SRC_PERL=$selected" >> $env:GITHUB_ENV
+          Write-Host "Vendored OpenSSL Perl: $selected"
       - name: Test and build locked CLI and GUI
         shell: bash
         run: |
