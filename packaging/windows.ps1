@@ -38,11 +38,26 @@ $setup = Join-Path $dest "$base-setup.exe"
 Invoke-Checked dotnet @('tool','install','--tool-path',(Join-Path $work 'wix'),'wix','--version','6.0.2')
 $wix = Join-Path $work 'wix/wix.exe'
 Invoke-Checked $wix @('build','-arch',$Architecture,'-d',"Version=$version",'-d',"Payload=$($payload.FullName)",'-d',"UpgradeCode=$upgradeCode",'-out',$msi,'packaging/windows.wxs')
-$nsis = Get-Command makensis.exe -ErrorAction SilentlyContinue
+$nsis = Get-Command makensis.exe -CommandType Application -ErrorAction SilentlyContinue
 if (-not $nsis) {
     $nsisPath = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
-    if (-not (Test-Path -LiteralPath $nsisPath)) { throw 'NSIS is not present on this image.' }
 } else { $nsisPath = $nsis.Source }
+if (-not (Test-Path -LiteralPath $nsisPath -PathType Leaf)) {
+    if ($Architecture -ne 'x64') { throw 'NSIS is not present on the Windows ARM64 runner.' }
+    $archive = Join-Path $work 'nsis-3.10.zip'
+    $toolDir = Join-Path $work 'nsis'
+    $expected = 'fcdce3229717a2a148e7cda0ab5bdb667f39d8fb33ede1da8dabc336bd5ad110'
+    Invoke-WebRequest -Uri 'https://downloads.sourceforge.net/project/nsis/NSIS%203/3.10/nsis-3.10.zip' -OutFile $archive -TimeoutSec 120
+    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $expected) {
+        throw 'NSIS 3.10 archive SHA256 mismatch'
+    }
+    Expand-Archive -LiteralPath $archive -DestinationPath $toolDir
+    $compilers = @(Get-ChildItem -LiteralPath $toolDir -Recurse -File -Filter 'makensis.exe')
+    if ($compilers.Count -ne 1) { throw 'Expected one pinned NSIS compiler' }
+    $nsisPath = $compilers[0].FullName
+}
+Write-Host "NSIS compiler: $nsisPath"
+Invoke-Checked $nsisPath @('/VERSION')
 Invoke-Checked $nsisPath @("/DOUTPUT=$setup", "/DPAYLOAD=$($payload.FullName)", 'packaging/windows.nsi')
 
 # Administrative extraction, not an installed MSI on the build host.
