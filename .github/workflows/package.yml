@@ -40,7 +40,7 @@ jobs:
             runner: macos-15
             target: aarch64-apple-darwin
           - platform: windows-x64
-            runner: windows-2025
+            runner: windows-2022
             target: x86_64-pc-windows-msvc
           - platform: windows-arm64
             runner: windows-11-arm
@@ -127,6 +127,13 @@ jobs:
         shell: pwsh
         run: |
           $arch = $env:PLATFORM -replace '^windows-', ''
+          if ($arch -eq 'x64') {
+            $nsis = Get-Command makensis.exe -CommandType Application -ErrorAction SilentlyContinue
+            $preinstalled = Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'
+            if (-not $nsis -and -not (Test-Path -LiteralPath $preinstalled -PathType Leaf)) {
+              throw 'The Windows x64 runner is missing its preinstalled NSIS compiler.'
+            }
+          }
           ./packaging/windows.ps1 -Architecture $arch
       - uses: actions/upload-artifact@v4
         with:
