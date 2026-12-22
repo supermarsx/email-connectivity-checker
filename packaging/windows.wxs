@@ -1,0 +1,16 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Email Connectivity Checker" Manufacturer="supermarsx" Version="$(var.Version)"
+    UpgradeCode="$(var.UpgradeCode)" Scope="perUser">
+    <MajorUpgrade DowngradeErrorMessage="A newer Email Connectivity Checker is installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="INSTALLDIR" Name="Email Connectivity Checker ($(sys.BUILDARCH))" />
+    </StandardDirectory>
+    <ComponentGroup Id="Files" Directory="INSTALLDIR">
+      <Component Id="Cli" Guid="*"><File Source="$(var.Payload)\ectool.exe" /></Component>
+      <Component Id="Gui" Guid="*"><File Source="$(var.Payload)\ecc-gui.exe" /></Component>
+      <Component Id="License" Guid="*"><File Source="$(var.Payload)\license.md" /></Component>
+    </ComponentGroup>
+    <Feature Id="Product" Title="Email Connectivity Checker"><ComponentGroupRef Id="Files" /></Feature>
+  </Package>
+</Wix>

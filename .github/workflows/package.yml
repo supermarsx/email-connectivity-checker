@@ -12,6 +12,7 @@ on:
       - 'src/**'
       - 'tests/**'
       - 'config/**'
+      - 'packaging/**'
       - 'license.md'
 
 permissions:
@@ -112,11 +113,31 @@ jobs:
             python tests/mail_api_loopback.py "dist/extracted/$stage/ectool${suffix}"
           fi
           python -c 'import hashlib,pathlib,sys; p=pathlib.Path(sys.argv[1]); p.with_suffix(p.suffix+".sha256").write_text(hashlib.sha256(p.read_bytes()).hexdigest()+"  "+p.name+"\n", encoding="ascii")' "$archive"
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y rpm rpm2cpio cpio
+      - name: Build and verify Linux and macOS native packages
+        if: runner.os != 'Windows'
+        shell: bash
+        run: python packaging/native.py "$PLATFORM" target/release dist
+      - name: Build and verify MSI and Setup EXE
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $arch = $env:PLATFORM -replace '^windows-', ''
+          ./packaging/windows.ps1 -Architecture $arch
       - uses: actions/upload-artifact@v4
         with:
           name: ecc-${{ matrix.platform }}
           path: |
             dist/*.tar.gz
             dist/*.zip
+            dist/*.deb
+            dist/*.rpm
+            dist/*.dmg
+            dist/*.msi
+            dist/*-setup.exe
             dist/*.sha256
           if-no-files-found: error
