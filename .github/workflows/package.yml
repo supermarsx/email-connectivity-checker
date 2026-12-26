@@ -205,7 +205,7 @@ jobs:
 
   publish:
     needs: [plan, verify]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ECC_PUBLISH_VERIFIED == 'true'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
