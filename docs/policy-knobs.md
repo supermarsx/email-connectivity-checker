@@ -43,7 +43,17 @@ ectool run --suite exchange-online --scenario activesync \
   --retry-attempts 4 --retry-base-ms 800 --retry-max-ms 12000 --retry-jitter-pct 15
 ```
 
-## Cache controls
+## DNSBL and reputation: plan only
+
+The `dnsbl-validation` scenario previews a plan; it does not perform a live
+reputation check or enforce the cache and provider limits listed below. A
+skipped step does not mean an address is clean. The current library helper
+checks TXT rather than provider-specific A result codes; explanatory TXT can be
+mistaken for a listing. Its default resolver uses Google Public DNS, not the
+system resolver. Do not send internal names or addresses through this helper,
+or rely on its results to diagnose an internal mail environment.
+
+### Planned cache controls
 
 - `policy.cache.enabled`: toggle for cache use.
 - `policy.cache.ttl_seconds.listed`: TTL for listed reputation results.
@@ -53,14 +63,7 @@ ectool run --suite exchange-online --scenario activesync \
 - `policy.cache.cache_store.disk`: disk-backed cache.
 - `policy.cache.cache_store.path`: directory for on-disk cache.
 
-CLI example mapping:
-
-```bash
-ectool run --suite exchange-online --scenario dnsbl-validation \
-  --cache-enabled true --cache-not-listed-ttl 900 --cache-listing-ttl 3600 --cache-store disk
-```
-
-## Anti-abuse controls
+### Planned provider safeguards
 
 - `policy.anti_abuse.provider_qps_limit`: per-provider queries per second.
 - `policy.anti_abuse.provider_burst`: burst allowance above steady limit.
@@ -69,13 +72,6 @@ ectool run --suite exchange-online --scenario dnsbl-validation \
 - `policy.anti_abuse.query_backoff_jitter_pct`: randomness for backoff jitter.
 - `policy.anti_abuse.block_private_or_internal_targets`: block private/internal test
   targets unless explicitly allowed.
-
-CLI example mapping:
-
-```bash
-ectool run --suite exchange-online --scenario dnsbl-validation \
-  --provider-qps 1 --provider-burst 2 --provider-hourly-cap 60 --block-private-targets
-```
 
 ## Seeded manifest example
 
