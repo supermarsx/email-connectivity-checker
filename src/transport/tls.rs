@@ -246,10 +246,8 @@ fn read_session_metadata(stream: &TlsStream) -> TlsSessionMetadata {
         .peer_certificate()
         .and_then(|cert| parse_certificate_metadata(&cert));
     TlsSessionMetadata {
-        negotiated_protocol: stream
-            .ssl()
-            .selected_alpn_protocol()
-            .map(|value| String::from_utf8_lossy(value).to_string()),
+        // ALPN is an application protocol (e.g. h2), not the TLS version.
+        negotiated_protocol: Some(stream.ssl().version_str().to_owned()),
         negotiated_cipher: stream
             .ssl()
             .current_cipher()

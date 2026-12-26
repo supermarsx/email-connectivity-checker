@@ -51,18 +51,28 @@ pub fn successful_folder_read(status: u16, body: &str) -> bool {
     let Some(code) = codes.next() else {
         return false;
     };
-    if codes.next().is_some() || code.text() != Some("NoError") {
+    if codes.next().is_some()
+        || code.children().any(|n| n.is_element())
+        || code.text() != Some("NoError")
+    {
         return false;
     }
     let mut folders = msg.children().filter(|n| n.has_tag_name((M, "Folders")));
     let Some(f) = folders.next().and_then(|n| sole(n, T, "Folder")) else {
         return false;
     };
-    folders.next().is_none()
-        && f.children().any(|n| {
-            n.has_tag_name((T, "FolderId"))
-                && n.attribute("Id").is_some_and(|id| !id.trim().is_empty())
-        })
+    if folders.next().is_some() {
+        return false;
+    }
+    let mut identities = f.children().filter(|n| n.has_tag_name((T, "FolderId")));
+    let Some(identity) = identities.next() else {
+        return false;
+    };
+    identities.next().is_none()
+        && !identity.children().any(|n| n.is_element())
+        && identity
+            .attribute("Id")
+            .is_some_and(|id| !id.trim().is_empty())
 }
 #[cfg(test)]
 mod tests {
@@ -94,6 +104,23 @@ mod tests {
             assert!(!successful_folder_read(200, s));
         }
     }
+    #[test]
+    fn ambiguous_or_nested_folder_evidence_is_not_success() {
+        for s in [
+            good().replace("NoError", "NoError<t:Unexpected/>"),
+            good().replace(
+                r#"<t:FolderId Id="synthetic"/>"#,
+                r#"<t:FolderId Id="synthetic"/><t:FolderId Id="another"/>"#,
+            ),
+            good().replace(
+                r#"<t:FolderId Id="synthetic"/>"#,
+                r#"<t:FolderId Id="synthetic"><t:Unexpected/></t:FolderId>"#,
+            ),
+        ] {
+            assert!(!successful_folder_read(200, &s));
+        }
+    }
+
     #[test]
     fn fault_and_denial() {
         for s in [

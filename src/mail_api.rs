@@ -1,4 +1,4 @@
-//! Single explicit, read-only HTTPS operation. No discovery fan-out, retries or redirects.
+//! Explicit read-only HTTPS checks. No discovery fan-out, retries or redirects.
 use reqwest::{blocking::Client, redirect::Policy};
 use serde::Deserialize;
 use std::{io::Read, time::Duration};
@@ -97,6 +97,18 @@ pub fn check(
     input: Option<&str>,
     token: Option<&str>,
 ) -> Result<&'static str, &'static str> {
+    check_with_jmap_method(kind, input, token, false)
+}
+
+pub fn check_with_jmap_method(
+    kind: Kind,
+    input: Option<&str>,
+    token: Option<&str>,
+    jmap_method: bool,
+) -> Result<&'static str, &'static str> {
+    if jmap_method && !matches!(kind, Kind::Jmap) {
+        return Err("--jmap-method requires the jmap protocol");
+    }
     let url = endpoint(kind, input)?;
     if matches!(kind, Kind::Graph) && token.is_none() {
         return Err("A delegated Graph access token is required");
@@ -109,7 +121,7 @@ pub fn check(
         .map_err(|_| "Could not initialize HTTPS client")?;
     let mut request = if matches!(kind, Kind::Ews) {
         client
-            .post(url)
+            .post(url.clone())
             .header("Content-Type", "text/xml; charset=utf-8")
             .header(
                 "SOAPAction",
@@ -117,7 +129,7 @@ pub fn check(
             )
             .body(GET_FOLDER)
     } else {
-        client.get(url).header("Accept", "application/json")
+        client.get(url.clone()).header("Accept", "application/json")
     };
     if let Some(t) = token {
         if t.is_empty()
@@ -128,12 +140,95 @@ pub fn check(
         }
         request = request.bearer_auth(t)
     }
+    let buf = read_response(kind, request)?;
+    let result = validate(kind, 200, &buf)?;
+    if !jmap_method {
+        return Ok(result);
+    }
+    let session: serde_json::Value =
+        serde_json::from_slice(&buf).map_err(|_| "Invalid JSON response")?;
+    let (api, account) = jmap_target(&url, &session)?;
+    let mut request = client
+        .post(api)
+        .header("Accept", "application/json")
+        .header("Content-Type", "application/json")
+        .body(jmap_request(account).to_string());
+    if let Some(t) = token {
+        request = request.bearer_auth(t);
+    }
+    let method = read_response(kind, request)?;
+    validate_jmap_method(account, &method)
+}
+
+fn jmap_target<'a>(
+    session_url: &Url,
+    session: &'a serde_json::Value,
+) -> Result<(Url, &'a str), &'static str> {
+    let api = endpoint(Kind::Jmap, session["apiUrl"].as_str())?;
+    if session_url.origin() != api.origin() {
+        return Err("JMAP API origin differs from the Session; method not attempted");
+    }
+    let accounts = session["accounts"]
+        .as_object()
+        .ok_or("No usable JMAP mail account")?;
+    let supports_mail =
+        |account: &serde_json::Value| account["accountCapabilities"][MAIL].is_object();
+    let primary = session["primaryAccounts"][MAIL]
+        .as_str()
+        .filter(|id| !id.is_empty() && accounts.get(*id).is_some_and(supports_mail));
+    let selected = primary.or_else(|| {
+        accounts.iter().find_map(|(id, account)| {
+            (!id.is_empty() && supports_mail(account)).then_some(id.as_str())
+        })
+    });
+    Ok((api, selected.ok_or("No usable JMAP mail account")?))
+}
+
+fn jmap_request(account: &str) -> serde_json::Value {
+    serde_json::json!({
+        "using": [CORE, MAIL],
+        "methodCalls": [["Mailbox/get", {
+            "accountId": account, "ids": [], "properties": ["id"]
+        }, "ecc-probe"]]
+    })
+}
+
+fn validate_jmap_method(account: &str, body: &[u8]) -> Result<&'static str, &'static str> {
+    let v: serde_json::Value =
+        serde_json::from_slice(body).map_err(|_| "Invalid JMAP method JSON")?;
+    let response =
+        v["methodResponses"]
+            .as_array()
+            .and_then(|responses| match responses.as_slice() {
+                [response] => response.as_array(),
+                _ => None,
+            });
+    let Some([name, args, call_id]) = response.map(Vec::as_slice) else {
+        return Err("No matching JMAP method response");
+    };
+    if name.as_str() != Some("Mailbox/get")
+        || call_id.as_str() != Some("ecc-probe")
+        || args["accountId"].as_str() != Some(account)
+        || !nonempty(args.get("state"))
+        || !nonempty(v.get("sessionState"))
+        || !args["list"].as_array().is_some_and(Vec::is_empty)
+        || !args["notFound"].as_array().is_some_and(Vec::is_empty)
+    {
+        return Err("JMAP Mailbox/get rejected or returned an unexpected response");
+    }
+    Ok("JMAP Mailbox/get succeeded (empty ID list); mailbox access and sync not tested")
+}
+
+fn read_response(
+    kind: Kind,
+    request: reqwest::blocking::RequestBuilder,
+) -> Result<Vec<u8>, &'static str> {
     let res = request
         .send()
         .map_err(|_| "HTTPS request failed; check endpoint, trust and timeout")?;
     let status = res.status().as_u16();
     if status != 200 {
-        return validate(kind, status, &[]);
+        return Err(validate(kind, status, &[]).expect_err("non-200 always rejected"));
     }
     let mut buf = Vec::new();
     res.take(65537)
@@ -142,7 +237,7 @@ pub fn check(
     if buf.len() > 65536 {
         return Err("Response exceeds 64 KiB limit");
     }
-    validate(kind, status, &buf)
+    Ok(buf)
 }
 #[cfg(test)]
 mod tests {
@@ -173,6 +268,41 @@ mod tests {
             assert!(validate(Kind::Graph, status, br#"{"id":"a"}"#).is_err())
         }
     }
+    #[test]
+    fn method_checks_origin_and_prefers_usable_primary() {
+        let session_url = Url::parse("https://example.invalid/session").unwrap();
+        let mut v = serde_json::json!({"apiUrl":"https://example.invalid/api","primaryAccounts":{MAIL:"b"},"accounts":{"a":{"accountCapabilities":{MAIL:{}}},"b":{"accountCapabilities":{MAIL:{}}}}});
+        assert_eq!(jmap_target(&session_url, &v).unwrap().1, "b");
+        v["apiUrl"] = "https://example.invalid:8443/api".into();
+        assert!(jmap_target(&session_url, &v).is_err());
+        v["apiUrl"] = "https://user@example.invalid/api".into();
+        assert!(jmap_target(&session_url, &v).is_err());
+    }
+
+    #[test]
+    fn empty_mailbox_get_requires_matching_success_response() {
+        let request = jmap_request("fixture");
+        assert!(request["methodCalls"][0][1]["ids"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+        let response = serde_json::json!({
+            "sessionState":"s",
+            "methodResponses":[["Mailbox/get", {"accountId":"fixture","state":"m","list":[],"notFound":[]}, "ecc-probe"]]
+        });
+        let validate =
+            |v: &serde_json::Value| validate_jmap_method("fixture", v.to_string().as_bytes());
+        assert!(validate(&response).is_ok());
+        for (index, value) in [(0, "error"), (2, "wrong-call")] {
+            let mut bad = response.clone();
+            bad["methodResponses"][0][index] = value.into();
+            assert!(validate(&bad).is_err());
+        }
+        let mut bad = response;
+        bad["methodResponses"][0][1]["accountId"] = "wrong-account".into();
+        assert!(validate(&bad).is_err());
+    }
+
     #[test]
     fn session_requires_core_mail_and_account() {
         let mut v = serde_json::json!({"apiUrl":"https://example.invalid/api","capabilities":{CORE:{},MAIL:{}},"accounts":{"fixture":{"accountCapabilities":{MAIL:{}}}}});

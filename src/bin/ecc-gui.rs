@@ -135,6 +135,7 @@ struct AppState {
     steps: Vec<StepProgress>,
     logs: Vec<LogLine>,
     run_result: Option<models::Run>,
+    preview_inputs: Option<(String, String, String, String)>,
     status_text: String,
     loading: bool,
 }
@@ -169,6 +170,17 @@ impl AppState {
 
     fn summarize(&self) -> Option<models::RunSummary> {
         self.run_result.as_ref().map(models::Run::summarize)
+    }
+
+    fn preview_is_stale(&self) -> bool {
+        self.preview_inputs
+            .as_ref()
+            .is_some_and(|(profile, suite, scenario, tenant)| {
+                profile != &self.selected_profile
+                    || suite.as_str() != self.suite.trim()
+                    || scenario.as_str() != self.scenario.trim()
+                    || tenant.as_str() != self.tenant.trim()
+            })
     }
 
     fn elapsed_ms(&self) -> Option<i64> {
@@ -229,6 +241,7 @@ impl AppState {
             steps: Vec::new(),
             logs: Vec::new(),
             run_result: None,
+            preview_inputs: None,
             status_text,
             loading: false,
         }
@@ -259,6 +272,12 @@ impl AppState {
                 self.logs.clear();
                 self.run_result = None;
                 self.status_text = String::from("Preparing test plan");
+                self.preview_inputs = Some((
+                    profile.clone(),
+                    suite.clone(),
+                    scenario.clone(),
+                    tenant.clone().unwrap_or_default(),
+                ));
                 self.push_log(format!(
                     "run_id={run_id} profile={profile} suite={suite} scenario={scenario} tenant={tenant:?}"
                 ));
@@ -408,35 +427,46 @@ impl EccGui {
     }
 
     fn draw(&mut self, ctx: &egui::Context) {
-        ctx.request_repaint_after(Duration::from_millis(PROFILE_REFRESH_INTERVAL_MS));
-        configure_style(ctx);
+        if self.state.running || self.state.loading {
+            ctx.request_repaint_after(Duration::from_millis(PROFILE_REFRESH_INTERVAL_MS));
+        }
 
         egui::CentralPanel::default().show(ctx, |ui| {
             let full = ui.max_rect();
             let painter = ui.painter();
-            painter.rect_filled(full, 0.0, Color32::from_rgba_unmultiplied(12, 16, 27, 230));
+            painter.rect_filled(full, 0.0, Color32::from_rgb(21, 19, 15));
 
-            egui::ScrollArea::both().show(ui, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.add_space(12.0);
                 ui.heading(
-                    RichText::new("ECC Connectivity Dashboard")
+                    RichText::new("Email Connectivity Checker")
                         .size(30.0)
                         .strong()
-                        .color(Color32::from_rgb(241, 247, 255)),
+                        .color(Color32::from_rgb(234, 207, 124)),
                 );
 
                 ui.add_space(8.0);
                 glass_card(ui, "Test Plan Preview", |ui| {
                     ui.label("Preview only. This screen does not connect to mail services.");
-                    ui.label("For live EWS, JMAP, or Graph probes, use ectool mail-api.");
+                    ui.label("Use ectool mail-api for HTTPS checks, or ectool probe for plaintext capabilities.");
                     ui.label("EWS probe authentication: none or bearer token. No NTLM or Basic.");
                     ui.horizontal(|ui| {
                         ui.label("State:");
-                        ui.strong(self.state.status_text.as_str());
+                        ui.strong(if self.state.status_text.is_empty() {
+                            "No plan prepared"
+                        } else {
+                            self.state.status_text.as_str()
+                        });
                         if self.state.running {
                             ui.spinner();
                         }
                     });
+                    if let Some((profile, suite, scenario, _)) = &self.state.preview_inputs {
+                        ui.label(format!("Preview inputs: {profile} / {suite} / {scenario}"));
+                        if self.state.preview_is_stale() {
+                            ui.strong("Inputs changed. Preview again to update this plan.");
+                        }
+                    }
                     if let Some(summary) = self.state.summarize() {
                         ui.label(format!(
                             "Planned steps: {}. Not executed: {}.",
@@ -453,124 +483,90 @@ impl EccGui {
                 });
                 ui.add_space(12.0);
 
-                egui::Grid::new("layout")
-                    .num_columns(2)
-                    .spacing([12.0, 12.0])
-                    .show(ui, |ui| {
-                        glass_card(ui, "Inputs", |ui| {
-                            ui.label("Profile");
-                            egui::ComboBox::from_label("Profile")
-                                .selected_text(self.state.selected_profile.as_str())
-                                .show_ui(ui, |ui| {
-                                    for profile in &self.state.profile_options {
-                                        ui.selectable_value(
-                                            &mut self.state.selected_profile,
-                                            profile.clone(),
-                                            profile.clone(),
-                                        );
-                                    }
-                                });
-
-                            ui.add_space(8.0);
-                            ui.label("Suite");
-                            ui.text_edit_singleline(&mut self.state.suite);
-                            if ui
-                                .button(RichText::new("Suite presets").small())
-                                .on_hover_text("load a common preset")
-                                .clicked()
-                            {
-                                self.state.suite = SUITE_PRESETS[0].to_string();
-                            }
-                            for preset in SUITE_PRESETS {
-                                if ui.small_button(preset).clicked() {
-                                    self.state.suite = preset.to_string();
-                                }
-                                ui.add_space(4.0);
-                            }
-
-                            ui.add_space(8.0);
-                            ui.label("Scenario");
-                            ui.text_edit_singleline(&mut self.state.scenario);
-                            for preset in SCENARIO_PRESETS {
-                                if ui.small_button(preset).clicked() {
-                                    self.state.scenario = preset.to_string();
-                                }
-                                ui.add_space(4.0);
-                            }
-
-                            ui.add_space(8.0);
-                            ui.label("Tenant");
-                            ui.text_edit_singleline(&mut self.state.tenant);
-                            ui.add_space(12.0);
-                            if ui
-                                .add_enabled(
-                                    self.state.is_ready(),
-                                    egui::Button::new(
-                                        RichText::new("Preview test plan")
-                                            .color(Color32::from_rgb(255, 255, 255)),
-                                    )
-                                    .min_size(egui::vec2(ui.available_width(), 36.0)),
-                                )
-                                .clicked()
-                            {
-                                self.start_run();
+                glass_card(ui, "Inputs", |ui| {
+                    egui::ComboBox::from_label("Profile")
+                        .selected_text(self.state.selected_profile.as_str())
+                        .show_ui(ui, |ui| {
+                            for profile in &self.state.profile_options {
+                                ui.selectable_value(
+                                    &mut self.state.selected_profile,
+                                    profile.clone(),
+                                    profile.clone(),
+                                );
                             }
                         });
 
-                        ui.end_row();
+                    ui.add_space(8.0);
+                    preset_input(ui, "Suite", &mut self.state.suite, &SUITE_PRESETS);
+                    preset_input(ui, "Scenario", &mut self.state.scenario, &SCENARIO_PRESETS);
 
-                        glass_card(ui, "Planned Steps & Logs", |ui| {
-                            ui.heading("Steps");
-                            egui::ScrollArea::vertical()
-                                .max_height(220.0)
-                                .show(ui, |ui| {
-                                    if self.state.steps.is_empty() {
-                                        ui.label("No step activity yet...");
-                                    } else {
-                                        for step in &self.state.steps {
-                                            let marker = match step.status {
-                                                models::StepStatus::Success => "✅",
-                                                models::StepStatus::Warning => "⚠",
-                                                models::StepStatus::Fail => "❌",
-                                                models::StepStatus::Skipped => "—",
-                                                models::StepStatus::Running => "🔵",
-                                            };
-                                            ui.horizontal(|ui| {
-                                                ui.label(RichText::new(marker).size(14.0));
-                                                ui.label(format!(
-                                                    "{} [{}] attempt={} dur={}ms",
-                                                    step.name,
-                                                    step.step_id,
-                                                    step.attempts,
-                                                    step.duration_ms
-                                                ));
-                                                if let Some(error_code) = &step.error_code {
-                                                    ui.label(format!("({error_code})"));
-                                                }
-                                            });
-                                            ui.add_space(2.0);
+                    ui.add_space(8.0);
+                    ui.label("Tenant (optional)");
+                    ui.text_edit_singleline(&mut self.state.tenant);
+                    ui.add_space(12.0);
+                    if ui
+                        .add_enabled(
+                            self.state.is_ready(),
+                            egui::Button::new(
+                                RichText::new("Preview test plan")
+                                    .color(Color32::from_rgb(255, 231, 154)),
+                            )
+                            .min_size(egui::vec2(ui.available_width(), 36.0)),
+                        )
+                        .clicked()
+                    {
+                        self.start_run();
+                    }
+                });
+
+                ui.add_space(12.0);
+
+                glass_card(ui, "Planned Steps & Logs", |ui| {
+                    ui.heading("Steps");
+                    egui::ScrollArea::vertical()
+                        .max_height(220.0)
+                        .show(ui, |ui| {
+                            if self.state.steps.is_empty() {
+                                ui.label("No step activity yet...");
+                            } else {
+                                for step in &self.state.steps {
+                                    let marker = match step.status {
+                                        models::StepStatus::Success => "✅",
+                                        models::StepStatus::Warning => "⚠",
+                                        models::StepStatus::Fail => "❌",
+                                        models::StepStatus::Skipped => "—",
+                                        models::StepStatus::Running => "🔵",
+                                    };
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(marker).size(14.0));
+                                        ui.label(&step.name).on_hover_text(format!(
+                                            "{} · attempts: {} · {} ms",
+                                            step.step_id, step.attempts, step.duration_ms
+                                        ));
+                                        if let Some(error_code) = &step.error_code {
+                                            ui.label(format!("({error_code})"));
                                         }
-                                    }
-                                });
-                            ui.add_space(10.0);
-                            ui.heading("Live events");
-                            egui::ScrollArea::vertical()
-                                .max_height(220.0)
-                                .show(ui, |ui| {
-                                    if self.state.logs.is_empty() {
-                                        ui.label("No events yet.");
-                                    } else {
-                                        for line in &self.state.logs {
-                                            ui.horizontal(|ui| {
-                                                ui.monospace(&line.timestamp);
-                                                ui.add_space(8.0);
-                                                ui.label(&line.text);
-                                            });
-                                        }
-                                    }
-                                });
+                                    });
+                                    ui.add_space(2.0);
+                                }
+                            }
                         });
+                    ui.add_space(10.0);
+                    egui::CollapsingHeader::new("Preview log details").show(ui, |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(220.0)
+                            .show(ui, |ui| {
+                                if self.state.logs.is_empty() {
+                                    ui.label("No events yet.");
+                                } else {
+                                    for line in &self.state.logs {
+                                        ui.monospace(&line.timestamp);
+                                        ui.label(&line.text);
+                                    }
+                                }
+                            });
                     });
+                });
             });
         });
     }
@@ -609,15 +605,28 @@ fn execute_run_in_worker(
         .map_err(|_| "gui closed before worker event dispatch".to_string())
 }
 
+fn preset_input(ui: &mut egui::Ui, label: &str, value: &mut String, presets: &[&str]) {
+    ui.add_space(8.0);
+    egui::ComboBox::from_id_salt(label)
+        .selected_text(format!("{label} presets"))
+        .show_ui(ui, |ui| {
+            for preset in presets {
+                ui.selectable_value(value, (*preset).to_string(), *preset);
+            }
+        });
+    ui.add(egui::TextEdit::singleline(value).hint_text(format!("Enter a {label} ID")));
+}
+
 fn configure_style(ctx: &egui::Context) {
     let mut style = (*ctx.style()).clone();
-    style.visuals.window_fill = Color32::from_rgba_unmultiplied(6, 10, 20, 210);
-    style.visuals.panel_fill = Color32::from_rgba_unmultiplied(16, 22, 36, 205);
-    style.visuals.extreme_bg_color = Color32::from_rgba_unmultiplied(14, 18, 32, 240);
-    style.visuals.widgets.noninteractive.bg_fill = Color32::from_rgba_unmultiplied(24, 32, 52, 150);
-    style.visuals.widgets.active.bg_fill = Color32::from_rgba_unmultiplied(56, 76, 124, 170);
-    style.visuals.widgets.inactive.bg_fill = Color32::from_rgba_unmultiplied(28, 40, 64, 180);
-    style.visuals.widgets.hovered.bg_fill = Color32::from_rgba_unmultiplied(72, 94, 140, 190);
+    style.visuals.override_text_color = Some(Color32::from_rgb(234, 207, 124));
+    style.visuals.window_fill = Color32::from_rgb(21, 19, 15);
+    style.visuals.panel_fill = Color32::from_rgb(21, 19, 15);
+    style.visuals.extreme_bg_color = Color32::from_rgb(18, 16, 12);
+    style.visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(33, 29, 22);
+    style.visuals.widgets.active.bg_fill = Color32::from_rgb(90, 71, 34);
+    style.visuals.widgets.inactive.bg_fill = Color32::from_rgb(53, 44, 27);
+    style.visuals.widgets.hovered.bg_fill = Color32::from_rgb(77, 61, 31);
     ctx.set_style(style);
 }
 
@@ -626,14 +635,12 @@ where
     R: FnOnce(&mut egui::Ui),
 {
     let frame = Frame::new()
-        .fill(Color32::from_rgba_unmultiplied(20, 28, 48, 200))
-        .stroke(egui::Stroke::new(
-            1.0_f32,
-            Color32::from_rgba_unmultiplied(180, 200, 255, 70),
-        ));
+        .inner_margin(12)
+        .fill(Color32::from_rgb(33, 29, 22))
+        .stroke(egui::Stroke::new(1.0_f32, Color32::from_rgb(148, 128, 82)));
     frame.show(ui, |ui| {
         ui.vertical(|ui| {
-            ui.heading(RichText::new(title).color(Color32::from_rgb(222, 232, 255)));
+            ui.heading(RichText::new(title).color(Color32::from_rgb(234, 207, 124)));
             ui.separator();
             add_content(ui);
         });
@@ -652,6 +659,26 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_inputs_marks_existing_preview_stale() {
+        let mut state = AppState::new();
+        state.selected_profile = "default".into();
+        state.suite = "exchange-online".into();
+        state.scenario = "ews".into();
+        state.tenant.clear();
+        assert!(!state.preview_is_stale());
+        state.apply_event(WorkerEvent::Started {
+            run_id: "fixture".into(),
+            profile: "default".into(),
+            suite: "exchange-online".into(),
+            scenario: "ews".into(),
+            tenant: None,
+        });
+        assert!(!state.preview_is_stale());
+        state.scenario = "graph".into();
+        assert!(state.preview_is_stale());
+    }
 
     #[test]
     fn ews_preview_never_reports_connectivity_or_loses_completion_on_disconnect() {

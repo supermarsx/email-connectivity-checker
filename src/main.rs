@@ -44,12 +44,33 @@ enum Command {
         /// Read one already-issued access token from piped stdin (never from arguments).
         #[arg(long)]
         token_stdin: bool,
+        /// After JMAP Session validation, test a same-origin Mailbox/get with no IDs.
+        #[arg(long)]
+        jmap_method: bool,
+    },
+    /// Check capabilities at one authorized plaintext TCP endpoint (no login or sending).
+    Probe {
+        #[arg(value_enum)]
+        protocol: CapabilityProtocol,
+        /// One explicitly authorized DNS name or IP address.
+        #[arg(long)]
+        host: String,
+        /// Plaintext protocol port (not an implicit TLS endpoint).
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..))]
+        port: u16,
     },
     Run(RunCommand),
     List(ListCommand),
     Batch(BatchCommand),
     Config(ConfigCommand),
     Report(ReportCommand),
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum CapabilityProtocol {
+    Smtp,
+    Imap,
+    Pop3,
 }
 
 #[derive(clap::Args)]
@@ -159,6 +180,7 @@ fn run() -> EccResult<()> {
             protocol,
             endpoint,
             token_stdin,
+            jmap_method,
         } => {
             use std::io::{IsTerminal, Read};
             let mut raw = String::new();
@@ -180,10 +202,11 @@ fn run() -> EccResult<()> {
                     });
                 }
             }
-            let msg = email_connectivity_checker::mail_api::check(
+            let msg = email_connectivity_checker::mail_api::check_with_jmap_method(
                 *protocol,
                 endpoint.as_deref(),
                 token_stdin.then(|| raw.trim_end_matches(['\r', '\n'])),
+                *jmap_method,
             )
             .map_err(|s| EccError::Transport {
                 message: s.into(),
@@ -191,12 +214,95 @@ fn run() -> EccResult<()> {
             })?;
             println!("{msg}");
         }
+        Command::Probe {
+            protocol,
+            host,
+            port,
+        } => capability_probe(*protocol, host, *port)?,
         Command::Run(cmd) => run_command(&config, &args, cmd)?,
         Command::List(cmd) => list_command(cmd)?,
         Command::Batch(cmd) => batch_command(&config, cmd)?,
         Command::Config(cmd) => config_command(cmd)?,
         Command::Report(cmd) => report_command(cmd)?,
     }
+    Ok(())
+}
+
+fn capability_probe(protocol: CapabilityProtocol, host: &str, port: u16) -> EccResult<()> {
+    use email_connectivity_checker::transport::{imap, pop3, smtp, QueryStatus, RetryPolicy};
+    use std::time::Duration;
+
+    if host.is_empty()
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':'))
+        || (host.contains(':') && host.parse::<std::net::Ipv6Addr>().is_err())
+    {
+        return Err(EccError::Config {
+            message: "Expected one DNS name or IP address, not a URL".into(),
+            details: None,
+        });
+    }
+    let retry = RetryPolicy {
+        enabled: false,
+        max_attempts: 1,
+        ..RetryPolicy::default()
+    };
+    let failed = |message: String| EccError::Transport {
+        message,
+        code: None,
+    };
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| failed("Could not start capability probe".into()))?;
+    let (label, status, capabilities) = rt
+        .block_on(async {
+            tokio::time::timeout(Duration::from_secs(8), async {
+                match protocol {
+                    CapabilityProtocol::Smtp => {
+                        let result = smtp::probe(&smtp::SmtpProbeConfig {
+                            host: host.into(),
+                            port,
+                            retry,
+                            ..Default::default()
+                        })
+                        .await;
+                        ("SMTP", result.query_status, result.capabilities)
+                    }
+                    CapabilityProtocol::Imap => {
+                        let result = imap::probe(&imap::ImapProbeConfig {
+                            host: host.into(),
+                            port,
+                            retry,
+                            ..Default::default()
+                        })
+                        .await;
+                        ("IMAP", result.query_status, result.capabilities)
+                    }
+                    CapabilityProtocol::Pop3 => {
+                        let result = pop3::probe(&pop3::Pop3ProbeConfig {
+                            host: host.into(),
+                            port,
+                            retry,
+                            ..Default::default()
+                        })
+                        .await;
+                        ("POP3", result.query_status, result.capabilities)
+                    }
+                }
+            })
+            .await
+        })
+        .map_err(|_| failed("Capability probe timed out".into()))?;
+    if status != QueryStatus::Success {
+        return Err(failed(format!(
+            "{label} capability exchange not verified ({status:?})"
+        )));
+    }
+    println!("{label} plaintext capability exchange passed. TLS, login and mail delivery were not tested.");
+    // Debug-format server strings so control characters cannot reach the terminal.
+    println!("Advertisements (not negotiated): {capabilities:?}");
     Ok(())
 }
 
@@ -369,4 +475,24 @@ fn is_yaml_path(path: &Path) -> bool {
     path.extension()
         .and_then(|value| value.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("yaml") || ext.eq_ignore_ascii_case("yml"))
+}
+
+#[test]
+fn capability_command_help_is_explicit_and_requires_one_endpoint() {
+    use clap::CommandFactory;
+    let mut command = Cli::command();
+    let probe = command.find_subcommand_mut("probe").unwrap();
+    let help = probe.render_long_help().to_string();
+    assert!(help.contains("plaintext TCP endpoint"));
+    assert!(Cli::try_parse_from(["ectool", "probe", "smtp", "--host", "localhost"]).is_err());
+    assert!(Cli::try_parse_from([
+        "ectool",
+        "probe",
+        "smtp",
+        "--host",
+        "localhost",
+        "--port",
+        "25"
+    ])
+    .is_ok());
 }

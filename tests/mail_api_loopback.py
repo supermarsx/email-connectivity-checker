@@ -14,6 +14,12 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             self.send_response(302);self.send_header("Location","/forbidden");self.end_headers();return
         if self.path=='/session':
             response=json.dumps({"apiUrl":"https://example.invalid/no-follow","capabilities":{CORE:{},MAIL:{}},"accounts":{"fixture":{"accountCapabilities":{MAIL:{}}}}}).encode()
+        elif self.path in ('/session-method','/session-error'):
+            suffix='/method-error' if self.path=='/session-error' else '/method'
+            response=json.dumps({"apiUrl":f"https://localhost:{self.server.server_port}"+suffix,"capabilities":{CORE:{},MAIL:{}},"primaryAccounts":{MAIL:"primary"},"accounts":{ "alternate":{"accountCapabilities":{MAIL:{}}},"primary":{"accountCapabilities":{MAIL:{}}}}}).encode()
+        elif self.path in ('/method','/method-error'):
+            method="error" if self.path=='/method-error' else "Mailbox/get"
+            response=json.dumps({"sessionState":"fixture-state","methodResponses":[[method,{"accountId":"primary","state":"mailbox-state","list":[],"notFound":[]},"ecc-probe"]]}).encode()
         elif self.path=='/v1.0/me/mailFolders/inbox?$select=id':
             response=b'{"id":"not-real"}'
         elif self.path=='/ews': response=SUCCESS
@@ -51,6 +57,16 @@ with tempfile.TemporaryDirectory() as td:
         assert len(s.calls)==len(cases),s.calls
         assert all(x[2]=='Bearer '+token for x in s.calls)
         assert s.calls[1][1]=='POST' and b'GetFolder' in s.calls[1][3] and b'IdOnly' in s.calls[1][3]
+        for path,expected in [('session-method',0),('session-error',1),('session',1)]:
+            s.calls.clear()
+            proc=subprocess.run([BIN,'mail-api','jmap','--endpoint',f'https://localhost:{s.server_port}/{path}','--token-stdin','--jmap-method'],input=token,text=True,cwd=d,capture_output=True,env={**os.environ,'SSL_CERT_FILE':str(d/'cert'),'NO_PROXY':'localhost','no_proxy':'localhost'},timeout=12)
+            assert proc.returncode==expected,(proc.stdout,proc.stderr)
+            assert token not in proc.stdout+proc.stderr
+            if path=='session':
+                assert len(s.calls)==1 and 'origin differs' in proc.stderr, s.calls
+            else:
+                assert len(s.calls)==2 and s.calls[1][1:3]==('POST','Bearer '+token)
+                assert json.loads(s.calls[1][3])=={"using":[CORE,MAIL],"methodCalls":[["Mailbox/get",{"accountId":"primary","ids":[],"properties":["id"]},"ecc-probe"]]}
         with socketserver.TCPServer(('127.0.0.1',0),GraphLoopback) as graph:
             graph.calls=[];graph.tls=ctx
             threading.Thread(target=graph.serve_forever,daemon=True).start()
@@ -64,5 +80,5 @@ with tempfile.TemporaryDirectory() as td:
                 assert graph.calls==[('/v1.0/me/mailFolders/inbox?$select=id','GET','Bearer '+token,b'')]
                 assert token not in r.stdout+r.stderr and 'not-real' not in r.stdout+r.stderr
             finally:graph.shutdown()
-        print('7 linked CLI HTTPS loopback cases passed, including Graph fixed URL; no upstream sockets needed.')
+        print('10 linked CLI HTTPS loopback cases passed, including Graph fixed URL; no upstream sockets needed.')
     finally:s.shutdown();s.server_close()

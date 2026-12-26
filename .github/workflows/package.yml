@@ -3,8 +3,7 @@ name: ecc-packages
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
-    tags: ['v*']
+    branches: [main]
     paths:
       - '.github/workflows/package.yml'
       - 'Cargo.toml'
@@ -19,7 +18,24 @@ permissions:
   contents: read
 
 jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: version
+        run: |
+          set -euo pipefail
+          version="$(python3 packaging/release.py plan "$GITHUB_SHA")"
+          printf 'value=%s\n' "$version" >> "$GITHUB_OUTPUT"
   package:
+    needs: plan
     name: ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -48,10 +64,12 @@ jobs:
     env:
       PLATFORM: ${{ matrix.platform }}
       TARGET: ${{ matrix.target }}
+      VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: ${{ github.sha }}
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
       - name: Verify native Rust host
@@ -81,6 +99,17 @@ jobs:
           }
           "OPENSSL_SRC_PERL=$selected" >> $env:GITHUB_ENV
           Write-Host "Vendored OpenSSL Perl: $selected"
+      - name: Check release source quality
+        if: matrix.platform == 'linux-x64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup component add rustfmt clippy
+          cargo fmt --all -- --check
+          cargo clippy --locked --all-targets --all-features -- -D warnings
+      - name: Stamp the pinned version
+        shell: bash
+        run: python packaging/release.py stamp "$VERSION"
       - name: Test and build locked CLI and GUI
         shell: bash
         run: |
@@ -93,7 +122,7 @@ jobs:
           set -euo pipefail
           suffix=''
           if [[ "$RUNNER_OS" == 'Windows' ]]; then suffix='.exe'; fi
-          stage="ecc-$PLATFORM"
+          stage="ecc-$VERSION-$PLATFORM"
           mkdir -p "dist/$stage"
           cp "target/release/ectool${suffix}" "target/release/ecc-gui${suffix}" license.md "dist/$stage/"
           if [[ "$RUNNER_OS" == 'Windows' ]]; then
@@ -107,10 +136,12 @@ jobs:
             mkdir dist/extracted
             tar -xzf "$archive" -C dist/extracted
           fi
+          test "$("dist/extracted/$stage/ectool${suffix}" --version | tr -d '\r')" = "ectool $VERSION"
           "dist/extracted/$stage/ectool${suffix}" --help
           python tests/config_cli.py "dist/extracted/$stage/ectool${suffix}"
           if [[ "$RUNNER_OS" == 'Linux' ]]; then
             python tests/mail_api_loopback.py "dist/extracted/$stage/ectool${suffix}"
+            python tests/transport_probe_loopback.py "dist/extracted/$stage/ectool${suffix}"
           fi
           python -c 'import hashlib,pathlib,sys; p=pathlib.Path(sys.argv[1]); p.with_suffix(p.suffix+".sha256").write_text(hashlib.sha256(p.read_bytes()).hexdigest()+"  "+p.name+"\n", encoding="ascii")' "$archive"
       - name: Install Linux packaging tools
@@ -148,3 +179,71 @@ jobs:
             dist/*-setup.exe
             dist/*.sha256
           if-no-files-found: error
+
+  verify:
+    needs: [plan, package]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ecc-*
+          path: packages
+      - name: Stage exact versioned artifacts
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: python3 packaging/release.py stage "$VERSION" packages release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-ecc
+          path: release/*
+          if-no-files-found: error
+
+  publish:
+    needs: [plan, verify]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ECC_PUBLISH_VERIFIED == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-ecc
+          path: release
+      - name: Verify the draft, then promote
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          (cd release && sha256sum --strict -c SHA256SUMS.txt)
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to overwrite" >&2
+            exit 1
+          fi
+          if git ls-remote --exit-code origin "refs/tags/$tag" >/dev/null; then
+            echo "Tag already exists; refusing to reuse" >&2
+            exit 1
+          else
+            test "$?" -eq 2
+          fi
+          gh release create "$tag" --draft --target "$GITHUB_SHA" --title "Email Connectivity Checker $VERSION" --generate-notes release/*
+          gh api "repos/$GITHUB_REPOSITORY/releases" --paginate --slurp |
+            jq -e --arg tag "$tag" '[.[][] | select(.tag_name == $tag)] |
+              if length == 1 then .[0] else error("Expected one draft") end' > draft.json
+          python3 packaging/release.py check-draft "$GITHUB_SHA" release draft.json
+          latest=false
+          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq .commit.sha)" == "$GITHUB_SHA" ]]; then
+            latest=true
+          fi
+          gh release edit "$tag" --draft=false --latest="$latest"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq .object.sha)" = "$GITHUB_SHA"

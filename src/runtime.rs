@@ -206,6 +206,8 @@ pub struct NoopHooks;
 
 impl SchedulerHooks for NoopHooks {}
 
+pub(crate) const PLAN_ONLY_SUMMARY: &str = "Plan only: no protocol operation executed";
+
 pub fn execute_run(
     session: &mut RunSession,
     plan: RunPlan,
@@ -237,49 +239,16 @@ pub fn execute_run(
         record.name = step.name.clone();
         record.attempt_id = None;
         record.correlation.attempt_id = None;
-        record.protocol_summary = Some("Plan only: no protocol operation executed".into());
+        record.protocol_summary = Some(PLAN_ONLY_SUMMARY.into());
         run.steps.push(record.clone());
         hooks.after_step(session, step, &record);
     }
     session.mark_completed();
     run.completed_at = session.completed_at;
-    run.retry_budget_used = session.retry_budget.attempts;
-    run.max_retry_budget = Some(session.retry_budget.attempts);
+    run.retry_budget_used = 0;
+    run.max_retry_budget = None;
     hooks.after_run(session, &run);
     Ok(run)
-}
-
-#[cfg(test)]
-mod plan_evidence_tests {
-    use super::*;
-
-    #[test]
-    fn preview_is_not_mailbox_evidence() {
-        let mut session = RunSession::new(
-            "fixture",
-            "exchange-online",
-            "ews",
-            None,
-            None,
-            ProfileConfig::default(),
-            RunMode::Single,
-        );
-        let run = execute_run(
-            &mut session,
-            RunPlan::default_for("exchange-online", "ews"),
-            &NoopHooks,
-        )
-        .unwrap();
-        assert!(matches!(run.status, RunStatus::Warning));
-        assert_eq!(session.attempts, 0);
-        assert_eq!(run.steps.len(), 7);
-        assert!(run
-            .steps
-            .iter()
-            .all(|step| matches!(step.status, StepStatus::Skipped)
-                && step.protocol_summary.as_deref()
-                    == Some("Plan only: no protocol operation executed")));
-    }
 }
 
 fn apply_human_like_delay(human: &HumanLikeProfile) -> Option<u64> {
@@ -1024,4 +993,39 @@ impl ScenarioContext {
 pub trait ScenarioRunner {
     fn descriptor(&self) -> &'static ScenarioDescriptor;
     fn run(&self, context: &ScenarioContext) -> ScenarioResult;
+}
+
+#[cfg(test)]
+mod plan_evidence_tests {
+    use super::*;
+
+    #[test]
+    fn preview_is_not_mailbox_evidence() {
+        let mut session = RunSession::new(
+            "fixture",
+            "exchange-online",
+            "ews",
+            None,
+            None,
+            ProfileConfig::default(),
+            RunMode::Single,
+        );
+        let run = execute_run(
+            &mut session,
+            RunPlan::default_for("exchange-online", "ews"),
+            &NoopHooks,
+        )
+        .unwrap();
+        assert!(matches!(run.status, RunStatus::Warning));
+        assert_eq!(session.attempts, 0);
+        assert_eq!(run.retry_budget_used, 0);
+        assert_eq!(run.max_retry_budget, None);
+        assert_eq!(run.steps.len(), 7);
+        assert!(run
+            .steps
+            .iter()
+            .all(|step| matches!(step.status, StepStatus::Skipped)
+                && step.protocol_summary.as_deref()
+                    == Some("Plan only: no protocol operation executed")));
+    }
 }

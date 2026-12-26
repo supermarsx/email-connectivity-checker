@@ -1,5 +1,6 @@
 use hickory_resolver::config::{ResolverConfig, ResolverOpts};
-use hickory_resolver::error::ResolveError;
+use hickory_resolver::error::{ResolveError, ResolveErrorKind};
+use hickory_resolver::proto::op::ResponseCode;
 use hickory_resolver::proto::rr::RecordType;
 use hickory_resolver::TokioAsyncResolver;
 use tokio::time::{timeout, Duration};
@@ -216,7 +217,7 @@ pub async fn resolve(req: DnsResolveRequest) -> DnsResolveResult {
                 };
             }
             Ok(Err(err)) => {
-                let (status, class) = classify_resolve_error(err.clone());
+                let (status, class) = classify_resolve_error(&err);
                 attempts.push(AttemptMetadata::record(
                     attempt,
                     ConnectionState::Failed,
@@ -264,8 +265,21 @@ pub async fn resolve(req: DnsResolveRequest) -> DnsResolveResult {
     )
 }
 
-fn classify_resolve_error(err: ResolveError) -> (QueryStatus, ErrorClass) {
-    classify_io_error(&std::io::Error::other(err.to_string()))
+fn classify_resolve_error(err: &ResolveError) -> (QueryStatus, ErrorClass) {
+    match err.kind() {
+        ResolveErrorKind::NoRecordsFound { response_code, .. } => match response_code {
+            ResponseCode::NXDomain | ResponseCode::NoError => {
+                (QueryStatus::NotFound, ErrorClass::Permanent)
+            }
+            ResponseCode::ServFail => (QueryStatus::TemporaryFailure, ErrorClass::Transient),
+            ResponseCode::Refused => (QueryStatus::PermanentFailure, ErrorClass::Policy),
+            _ => (QueryStatus::ProtocolError, ErrorClass::Permanent),
+        },
+        ResolveErrorKind::Timeout => (QueryStatus::Timeout, ErrorClass::Transient),
+        ResolveErrorKind::NoConnections => (QueryStatus::TemporaryFailure, ErrorClass::Transient),
+        ResolveErrorKind::Io(error) => classify_io_error(error),
+        _ => (QueryStatus::InternalError, ErrorClass::External),
+    }
 }
 
 fn qtype_to_label(ty: DnsRecordType) -> &'static str {
@@ -289,4 +303,42 @@ fn dedupe(values: Vec<String>) -> Vec<String> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hickory_resolver::proto::op::Query;
+
+    fn response(code: ResponseCode) -> ResolveError {
+        ResolveErrorKind::NoRecordsFound {
+            query: Box::new(Query::new()),
+            soa: None,
+            negative_ttl: None,
+            response_code: code,
+            trusted: false,
+        }
+        .into()
+    }
+
+    #[test]
+    fn distinguishes_negative_answers_refusals_and_retryable_failures() {
+        for code in [ResponseCode::NXDomain, ResponseCode::NoError] {
+            let got = classify_resolve_error(&response(code));
+            assert_eq!(got, (QueryStatus::NotFound, ErrorClass::Permanent));
+            assert!(!is_retryable(got.1));
+        }
+        assert_eq!(
+            classify_resolve_error(&response(ResponseCode::Refused)),
+            (QueryStatus::PermanentFailure, ErrorClass::Policy)
+        );
+        assert_eq!(
+            classify_resolve_error(&response(ResponseCode::ServFail)),
+            (QueryStatus::TemporaryFailure, ErrorClass::Transient)
+        );
+        assert_eq!(
+            classify_resolve_error(&ResolveErrorKind::Timeout.into()),
+            (QueryStatus::Timeout, ErrorClass::Transient)
+        );
+    }
 }

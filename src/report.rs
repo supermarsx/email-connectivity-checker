@@ -1,5 +1,6 @@
 use crate::error::{EccError, EccResult};
 use crate::models::{Run, StepRecord, StepStatus};
+use crate::runtime::PLAN_ONLY_SUMMARY;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -129,6 +130,14 @@ fn status_badge(status: &StepStatus) -> &'static str {
     }
 }
 
+fn is_plan_preview(run: &Run) -> bool {
+    !run.steps.is_empty()
+        && run.steps.iter().all(|step| {
+            matches!(step.status, StepStatus::Skipped)
+                && step.protocol_summary.as_deref() == Some(PLAN_ONLY_SUMMARY)
+        })
+}
+
 fn render_markdown(report: &Report) -> String {
     let mut out = String::new();
     out.push_str(&format!("# ECC Report {}\n\n", report.run.run_id));
@@ -137,6 +146,9 @@ fn render_markdown(report: &Report) -> String {
         report.run.suite, report.run.scenario_id
     ));
     out.push_str(&format!("Status: {:?}\n\n", report.run.status));
+    if is_plan_preview(&report.run) {
+        out.push_str("**Plan only. No connection or protocol operation was attempted.**\n\n");
+    }
     out.push_str("| Step | Status | Duration |\n| --- | --- | --- |\n");
     for step in &report.run.steps {
         out.push_str(&format!(
@@ -183,6 +195,7 @@ fn render_html(report: &Report) -> String {
   <div class="card">
     <h1>ECC Run {}</h1>
     <p>Suite: {}<br/>Scenario: {}<br/>Status: {:?}</p>
+    {}
     <table>
       <thead>
         <tr><th>Step</th><th>Status</th><th>Elapsed (ms)</th><th>Error code</th></tr>
@@ -198,6 +211,11 @@ fn render_html(report: &Report) -> String {
         escape_html_text(&report.run.suite),
         escape_html_text(&report.run.scenario_id),
         report.run.status,
+        if is_plan_preview(&report.run) {
+            "<p><strong>Plan only. No connection or protocol operation was attempted.</strong></p>"
+        } else {
+            ""
+        },
         rows
     )
 }
@@ -228,6 +246,36 @@ pub fn emit_bundle(run: Run, notes: Vec<String>, metadata: BTreeMap<String, Stri
 mod tests {
     use super::*;
     use crate::models::{StepStateKind, StepStatus};
+
+    #[test]
+    fn preview_reports_explicitly_label_no_connection() {
+        let mut run = Run::from_metadata(
+            "fixture".into(),
+            "suite".into(),
+            "scenario".into(),
+            None,
+            None,
+            "test".into(),
+        );
+        let mut step = StepRecord::with_correlation(
+            "fixture",
+            StepStateKind::Assert,
+            1,
+            "fixture",
+            "scenario",
+            StepStatus::Skipped,
+        );
+        step.protocol_summary = Some(PLAN_ONLY_SUMMARY.to_string());
+        run.steps.push(step);
+        let mut report = Report::new(run);
+        for rendered in [render_markdown(&report), render_html(&report)] {
+            assert!(rendered.contains("No connection or protocol operation was attempted."));
+        }
+        report.run.steps[0].protocol_summary = None;
+        for rendered in [render_markdown(&report), render_html(&report)] {
+            assert!(!rendered.contains("No connection or protocol operation was attempted."));
+        }
+    }
 
     #[test]
     fn report_labels_are_html_text() {

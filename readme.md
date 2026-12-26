@@ -1,12 +1,12 @@
 # Email Connectivity Checker
 
-ECC is a Rust project for diagnosing mail connectivity. It has a command-line interface (`ectool`) and a native desktop interface (`ecc-gui`).
+A Rust toolkit for finding out **which part of a mail connection works**, without confusing a connection plan with a successful login or delivery.
 
-**Current limitation:** the interactive and batch run paths generate a plan, not an end-to-end mail transaction. A completed plan does not demonstrate that a mailbox authenticated, synchronized, or sent a message.
+[![Docs](https://img.shields.io/badge/docs-handbook-d7b455?style=flat-square)](https://supermarsx.github.io/email-connectivity-checker/)
+[![Downloads](https://img.shields.io/badge/downloads-releases-54452e?style=flat-square)](https://github.com/supermarsx/email-connectivity-checker/releases)
+[![MIT](https://img.shields.io/badge/license-MIT-54452e?style=flat-square)](license.md)
 
-## Getting started
-
-From a source checkout with Rust and Cargo installed:
+## Quick start
 
 ```sh
 cargo build --locked --release --bins
@@ -14,29 +14,17 @@ cargo build --locked --release --bins
 ./target/release/ectool list
 ```
 
-On Windows use `target\release\ectool.exe`. To start the desktop UI, run the sibling `ecc-gui` executable. If the locked build fails, do not treat an unpinned rebuild as a release.
+On Windows use `target\release\ectool.exe`. Launch `ecc-gui` for an offline plan preview.
 
-## What does a check prove?
-
-| Area | Current evidence |
+| Mode | What it establishes |
 | --- | --- |
-| SMTP, IMAP, POP3 | Transport modules exist. A generic run report does not establish a successful protocol exchange. |
-| Exchange Web Services (EWS) | The explicit mail API check validates an inbox GetFolder SOAP response. No message content, sync, or sending. |
-| Microsoft Graph | The explicit mail API check requests only the inbox folder ID on the public-cloud Microsoft Graph endpoint. It requires an already-issued delegated token. |
-| JMAP | The explicit mail API check validates a Session advertising a mail account. It does not call the Session’s API URL. |
-| OAuth | Token structures and command construction are not proof of interactive sign-in, scope consent, or resource access. |
+| Desktop, `run`, `batch` | Shows planned steps. No connection is attempted. |
+| `probe smtp\|imap\|pop3` | Checks one plaintext endpoint’s greeting and capabilities. No TLS negotiation, login, or mail delivery. |
+| `mail-api jmap` | Validates the Session; optional method test sends a same-origin, read-only request with no mailbox IDs. |
+| `mail-api ews\|graph` | Validates a read-only inbox folder check. Graph uses a supplied delegated token; ECC does not obtain one. |
 
-The CLI syntax is `ectool mail-api ews|jmap --endpoint <https-url> [--token-stdin]` (choose one protocol), or `ectool mail-api graph --token-stdin`. Pipe an already-issued token from an approved credential manager when required; do not put it on the command line. The command performs one read-only HTTPS call, does not follow redirects, and does not print IDs, response bodies, or tokens. Graph's check is for the signed-in user and does not acquire tokens or test other cloud environments.
+[Installation](https://supermarsx.github.io/email-connectivity-checker/setup.html) · [Protocol examples](https://supermarsx.github.io/email-connectivity-checker/protocols.html) · [Authentication and TLS](https://supermarsx.github.io/email-connectivity-checker/authentication.html) · [Reports](https://supermarsx.github.io/email-connectivity-checker/results.html) · [Coverage and development](https://supermarsx.github.io/email-connectivity-checker/coverage.html)
 
-Use explicitly authorized endpoints. Never put passwords, bearer tokens or mailbox contents in issues or diagnostic attachments.
+Only test authorized endpoints. Never put tokens, passwords or mailbox content in command-line arguments, issues, or shared reports.
 
-## Downloads and documentation
-
-- [GitHub Releases](https://github.com/supermarsx/email-connectivity-checker/releases): only listed assets are available. An Actions artifact is not a published release.
-- [Specification and acceptance criteria](spec.md)
-- [Configuration and policy guide](docs/policy-knobs.md) · [Example configuration](config/default-config.yml)
-- [Contributing](contributing.md) · [Community conduct](code_of_conduct.md) · [Security reporting](security.md)
-
-## License
-
-[MIT](license.md).
+[MIT license](license.md) · [Contributing](contributing.md) · [Security reporting](security.md) · [Design spec](spec.md)

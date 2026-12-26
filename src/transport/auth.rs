@@ -1,3 +1,5 @@
+use std::fmt;
+
 use base64::{engine::general_purpose, Engine};
 
 #[derive(Debug, Clone)]
@@ -8,13 +10,13 @@ pub enum AuthMechanism {
     Unknown(String),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct BasicCredentials {
     pub username: String,
     pub password: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct OAuthToken {
     pub access_token: String,
     pub token_type: String,
@@ -45,7 +47,7 @@ impl OidcTokenRequest {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct AuthRequest {
     pub mechanism: AuthMechanism,
     pub command: String,
@@ -117,6 +119,55 @@ impl NtlmHandshake {
         AuthRequest {
             mechanism: AuthMechanism::Ntlm,
             command: cmd,
+        }
+    }
+}
+
+impl fmt::Debug for BasicCredentials {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("BasicCredentials([redacted])")
+    }
+}
+
+impl fmt::Debug for OAuthToken {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("OAuthToken([redacted])")
+    }
+}
+
+impl fmt::Debug for AuthRequest {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("AuthRequest([redacted])")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_does_not_expose_raw_or_encoded_credentials() {
+        let credentials = BasicCredentials {
+            username: "fixture-user".into(),
+            password: "fixture-secret".into(),
+        };
+        let token = OAuthToken {
+            access_token: "fixture-bearer".into(),
+            token_type: "Bearer".into(),
+            expires_in_seconds: None,
+        };
+        let basic = AuthRequest::basic(&credentials.username, &credentials.password);
+        let oauth = AuthRequest::oauth2(&credentials.username, &token);
+        let debug = format!("{credentials:?} {token:#?} {basic:?} {oauth:#?}");
+        assert_eq!(debug.matches("[redacted]").count(), 4);
+        for value in [
+            credentials.username.as_str(),
+            credentials.password.as_str(),
+            token.access_token.as_str(),
+            basic.command.trim(),
+            oauth.command.trim(),
+        ] {
+            assert!(!debug.contains(value));
         }
     }
 }

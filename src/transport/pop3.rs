@@ -112,6 +112,15 @@ pub async fn probe(config: &Pop3ProbeConfig) -> Pop3ProbeResult {
         }
     };
 
+    if greeting.split_ascii_whitespace().next() != Some("+OK") {
+        return Pop3ProbeResult::failure(
+            QueryStatus::ProtocolError,
+            ErrorClass::Policy,
+            format!("POP3 greeting did not accept the connection: {greeting}"),
+            attempts,
+        );
+    }
+
     if let Err(err) = stream.write_all(b"CAPA\r\n").await {
         return Pop3ProbeResult::failure(
             QueryStatus::ProtocolError,
@@ -122,6 +131,7 @@ pub async fn probe(config: &Pop3ProbeConfig) -> Pop3ProbeResult {
     }
 
     let mut capability_lines = Vec::new();
+    let mut first_line = true;
     loop {
         let line = match read_line(&mut stream, config.timeout_ms).await {
             Ok(line) => line.trim_end().to_string(),
@@ -135,14 +145,26 @@ pub async fn probe(config: &Pop3ProbeConfig) -> Pop3ProbeResult {
             }
         };
 
+        if first_line {
+            first_line = false;
+            if line.split_ascii_whitespace().next() != Some("+OK") {
+                return Pop3ProbeResult::failure(
+                    QueryStatus::ProtocolError,
+                    ErrorClass::Policy,
+                    format!("POP3 CAPA rejected or malformed: {line}"),
+                    attempts,
+                );
+            }
+            continue;
+        }
         if line == "." {
             break;
         }
-        if line.starts_with("+OK") || line.starts_with("-ERR") {
-            continue;
-        }
         if !line.is_empty() {
-            capability_lines.push(line);
+            capability_lines.push(
+                line.strip_prefix("..")
+                    .map_or_else(|| line.clone(), |rest| format!(".{rest}")),
+            );
         }
     }
 
@@ -156,5 +178,47 @@ pub async fn probe(config: &Pop3ProbeConfig) -> Pop3ProbeResult {
         greeting: Some(greeting),
         capabilities: capability_lines,
         metadata: ProbeMetadata::default(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::{io::AsyncReadExt, net::TcpListener};
+
+    #[tokio::test]
+    async fn capability_probe_requires_a_positive_protocol_response() {
+        for (greeting, response, success) in [
+            (
+                "+OK ready\r\n",
+                "+OK supported\r\nTOP\r\nUIDL\r\n.\r\n",
+                true,
+            ),
+            ("+OK ready\r\n", "-ERR unavailable\r\n", false),
+            ("+OK ready\r\n", "TOP\r\n.\r\n", false),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = tokio::spawn(async move {
+                let (mut client, _) = listener.accept().await.unwrap();
+                client.write_all(greeting.as_bytes()).await.unwrap();
+                let mut command = [0; b"CAPA\r\n".len()];
+                client.read_exact(&mut command).await.unwrap();
+                assert_eq!(&command, b"CAPA\r\n");
+                client.write_all(response.as_bytes()).await.unwrap();
+            });
+            let result = probe(&Pop3ProbeConfig {
+                host: "127.0.0.1".to_string(),
+                port,
+                timeout_ms: 1000,
+                ..Default::default()
+            })
+            .await;
+            assert_eq!(matches!(result.query_status, QueryStatus::Success), success);
+            if success {
+                assert_eq!(result.capabilities, vec!["TOP", "UIDL"]);
+            }
+            server.await.unwrap();
+        }
     }
 }
