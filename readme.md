@@ -20,6 +20,7 @@ On Windows use `target\release\ectool.exe`. Launch `ecc-gui` for an offline plan
 | --- | --- |
 | Desktop, `run`, `batch` | Shows planned steps. No connection is attempted. |
 | `probe smtp\|imap\|pop3` | Checks one plaintext endpoint’s greeting and capabilities. No TLS negotiation, login, or mail delivery. |
+| `probe smtp-starttls` | Requires a valid SMTP TLS upgrade and post-upgrade EHLO; does not log in or send mail. |
 | `mail-api jmap` | Validates the Session; optional method test sends a same-origin, read-only request with no mailbox IDs. |
 | `mail-api ews\|graph` | Validates a read-only inbox folder check. Graph uses a supplied delegated token; ECC does not obtain one. |
 

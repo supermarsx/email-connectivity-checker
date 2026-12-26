@@ -142,6 +142,7 @@ jobs:
           if [[ "$RUNNER_OS" == 'Linux' ]]; then
             python tests/mail_api_loopback.py "dist/extracted/$stage/ectool${suffix}"
             python tests/transport_probe_loopback.py "dist/extracted/$stage/ectool${suffix}"
+            python tests/smtp_starttls_loopback.py "dist/extracted/$stage/ectool${suffix}"
           fi
           python -c 'import hashlib,pathlib,sys; p=pathlib.Path(sys.argv[1]); p.with_suffix(p.suffix+".sha256").write_text(hashlib.sha256(p.read_bytes()).hexdigest()+"  "+p.name+"\n", encoding="ascii")' "$archive"
       - name: Install Linux packaging tools

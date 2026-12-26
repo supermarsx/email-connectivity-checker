@@ -33,5 +33,6 @@ jobs:
           python3 tests/config_cli.py target/debug/ectool
           python3 tests/mail_api_loopback.py target/debug/ectool
           python3 tests/transport_probe_loopback.py target/debug/ectool
+          python3 tests/smtp_starttls_loopback.py target/debug/ectool
       - name: Run clippy
         run: cargo clippy --locked --all-targets --all-features -- -D warnings

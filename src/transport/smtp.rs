@@ -1,12 +1,12 @@
 use std::collections::HashMap;
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 use super::{
     classify_io_error, AttemptMetadata, ConnectionState, ErrorClass, ProbeMetadata, QueryStatus,
     RetryPolicy,
 };
 use crate::config::TransportProfile;
-use crate::transport::tcp::{connect, read_line, TcpConnectConfig};
+use crate::transport::tcp::{connect, TcpConnectConfig};
 
 #[derive(Debug, Clone)]
 pub struct SmtpProbeConfig {
@@ -73,6 +73,16 @@ impl SmtpProbeResult {
 }
 
 pub async fn probe(config: &SmtpProbeConfig) -> SmtpProbeResult {
+    probe_mode(config, false).await
+}
+
+/// Require a verified TLS handshake on the same connection and a fresh EHLO.
+/// No SMTP authentication or message transaction is performed.
+pub async fn probe_starttls(config: &SmtpProbeConfig) -> SmtpProbeResult {
+    probe_mode(config, true).await
+}
+
+async fn probe_mode(config: &SmtpProbeConfig, require_tls: bool) -> SmtpProbeResult {
     let mut attempts = Vec::new();
 
     let tcp = connect(&TcpConnectConfig {
@@ -106,7 +116,7 @@ pub async fn probe(config: &SmtpProbeConfig) -> SmtpProbeResult {
     let budget = std::time::Duration::from_millis(config.timeout_ms);
 
     let exchange = async {
-        let greeting = read_reply(&mut stream, config.timeout_ms).await?;
+        let greeting = read_reply(&mut stream).await?;
         require_code(&greeting, 220)?;
         let domain = config.helo_domain.trim();
         let domain = if domain.is_empty() {
@@ -121,15 +131,52 @@ pub async fn probe(config: &SmtpProbeConfig) -> SmtpProbeResult {
                 "EHLO identity must be a single ASCII hostname or address literal".into(),
             ));
         }
-        stream
-            .write_all(format!("EHLO {domain}\r\n").as_bytes())
-            .await
-            .map_err(io_failure)?;
-        let capabilities = read_reply(&mut stream, config.timeout_ms).await?;
-        require_code(&capabilities, 250)?;
-        Ok((greeting.lines.join("\n"), capabilities.lines))
+        let mut capabilities = ehlo(&mut stream, domain).await?;
+        let mut tls_version = None;
+        if require_tls {
+            if !parse_extensions(&capabilities.lines[1..]).3 {
+                return Err((
+                    QueryStatus::ProtocolError,
+                    ErrorClass::Policy,
+                    "SMTP did not advertise STARTTLS".into(),
+                ));
+            }
+            stream
+                .write_all(b"STARTTLS\r\n")
+                .await
+                .map_err(io_failure)?;
+            let response = read_reply(&mut stream).await?;
+            require_code(&response, 220)?;
+            // This handshake MUST stay on the upgraded SMTP socket. In
+            // particular, reusing an implicit-TLS reconnect policy is invalid.
+            let connector =
+                openssl::ssl::SslConnector::builder(openssl::ssl::SslMethod::tls_client())
+                    .map_err(tls_setup_failure)?
+                    .build();
+            let ssl = connector
+                .configure()
+                .map_err(tls_setup_failure)?
+                .into_ssl(&config.host)
+                .map_err(tls_setup_failure)?;
+            let mut secured =
+                tokio_openssl::SslStream::new(ssl, stream).map_err(tls_setup_failure)?;
+            std::pin::Pin::new(&mut secured)
+                .connect()
+                .await
+                .map_err(|error| {
+                    (
+                        QueryStatus::ProtocolError,
+                        ErrorClass::Policy,
+                        format!("SMTP STARTTLS handshake failed: {error}"),
+                    )
+                })?;
+            tls_version = Some(secured.ssl().version_str().to_string());
+            capabilities = ehlo(&mut secured, domain).await?;
+        }
+        Ok((greeting.lines.join("\n"), capabilities.lines, tls_version))
     };
-    let (banner, capability_lines) = match tokio::time::timeout(budget, exchange).await {
+    let (banner, capability_lines, tls_version) = match tokio::time::timeout(budget, exchange).await
+    {
         Ok(Ok(result)) => result,
         Ok(Err((status, class, note))) => {
             return SmtpProbeResult::fail(status, class, note, ConnectionState::Failed, attempts);
@@ -138,7 +185,7 @@ pub async fn probe(config: &SmtpProbeConfig) -> SmtpProbeResult {
             return SmtpProbeResult::fail(
                 QueryStatus::Timeout,
                 ErrorClass::Transient,
-                "SMTP greeting and EHLO exceeded the exchange timeout".into(),
+                "SMTP exchange exceeded its timeout".into(),
                 ConnectionState::Failed,
                 attempts,
             );
@@ -148,17 +195,21 @@ pub async fn probe(config: &SmtpProbeConfig) -> SmtpProbeResult {
     let (extensions, raw_capabilities, auth_mechanisms, supports_starttls) =
         parse_extensions(&capability_lines[1..]);
 
+    let mut raw_txt = capability_lines;
+    if let Some(version) = &tls_version {
+        raw_txt.push(format!("starttls_verified={version}"));
+    }
     SmtpProbeResult {
         query_status: QueryStatus::Success,
         ttl: None,
-        raw_txt: capability_lines,
+        raw_txt,
         error_class: Some(ErrorClass::Success),
         connection_state: ConnectionState::CapabilityParse,
         attempts,
         banner: Some(banner),
         capabilities: raw_capabilities,
         extensions,
-        supports_starttls,
+        supports_starttls: supports_starttls || tls_version.is_some(),
         supports_auth: auth_mechanisms,
         metadata: ProbeMetadata::default(),
     }
@@ -201,14 +252,44 @@ fn parse_reply_line(line: &str) -> Result<(u16, bool), ProbeFailure> {
     }
 }
 
-async fn read_reply(
-    stream: &mut tokio::net::TcpStream,
-    timeout_ms: u64,
+fn tls_setup_failure(error: openssl::error::ErrorStack) -> ProbeFailure {
+    (
+        QueryStatus::InternalError,
+        ErrorClass::Config,
+        format!("SMTP STARTTLS configuration failed: {error}"),
+    )
+}
+
+async fn ehlo<S: AsyncRead + AsyncWrite + Unpin>(
+    stream: &mut S,
+    domain: &str,
 ) -> Result<Reply, ProbeFailure> {
+    stream
+        .write_all(format!("EHLO {domain}\r\n").as_bytes())
+        .await
+        .map_err(io_failure)?;
+    let result = read_reply(stream).await?;
+    require_code(&result, 250)?;
+    Ok(result)
+}
+
+async fn read_reply<S: AsyncRead + Unpin>(stream: &mut S) -> Result<Reply, ProbeFailure> {
     let mut lines = Vec::new();
     let mut expected = None;
     for _ in 0..64 {
-        let line = read_line(stream, timeout_ms).await.map_err(io_failure)?;
+        // Do not read ahead: the socket may next carry a TLS handshake.
+        let mut bytes = Vec::new();
+        loop {
+            let byte = stream.read_u8().await.map_err(io_failure)?;
+            bytes.push(byte);
+            if byte == b'\n' {
+                break;
+            }
+            if bytes.len() == 512 {
+                return Err(malformed());
+            }
+        }
+        let line = String::from_utf8_lossy(&bytes);
         let (code, continued) = parse_reply_line(&line)?;
         if expected.is_some_and(|previous| previous != code) {
             return Err(malformed());
@@ -367,6 +448,56 @@ mod tests {
                 .query_status,
             QueryStatus::Success
         );
+    }
+
+    #[tokio::test]
+    async fn required_starttls_fails_closed() {
+        for (advertise, response) in [
+            (false, &b""[..]),
+            (true, &b"454 TLS temporarily unavailable\r\n"[..]),
+        ] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = tokio::spawn(async move {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                stream.write_all(b"220 fixture ready\r\n").await.unwrap();
+                let mut ehlo = [0; 16];
+                stream.read_exact(&mut ehlo).await.unwrap();
+                assert_eq!(&ehlo, b"EHLO localhost\r\n");
+                if advertise {
+                    stream
+                        .write_all(b"250-fixture\r\n250 STARTTLS\r\n")
+                        .await
+                        .unwrap();
+                    let mut starttls = [0; 10];
+                    stream.read_exact(&mut starttls).await.unwrap();
+                    assert_eq!(&starttls, b"STARTTLS\r\n");
+                    stream.write_all(response).await.unwrap();
+                } else {
+                    stream.write_all(b"250 fixture\r\n").await.unwrap();
+                }
+                let mut extra = [0; 1];
+                assert_eq!(stream.read(&mut extra).await.unwrap(), 0);
+            });
+            let result = probe_starttls(&SmtpProbeConfig {
+                host: "127.0.0.1".into(),
+                port,
+                ..Default::default()
+            })
+            .await;
+            assert_eq!(
+                result.query_status,
+                if advertise {
+                    QueryStatus::TemporaryFailure
+                } else {
+                    QueryStatus::ProtocolError
+                }
+            );
+            tokio::time::timeout(std::time::Duration::from_secs(2), server)
+                .await
+                .unwrap()
+                .unwrap();
+        }
     }
 
     #[test]

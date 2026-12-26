@@ -48,7 +48,7 @@ enum Command {
         #[arg(long)]
         jmap_method: bool,
     },
-    /// Check capabilities at one authorized plaintext TCP endpoint (no login or sending).
+    /// Check one authorized plaintext TCP endpoint, optionally upgrading SMTP with STARTTLS.
     Probe {
         #[arg(value_enum)]
         protocol: CapabilityProtocol,
@@ -69,6 +69,7 @@ enum Command {
 #[derive(Clone, Copy, clap::ValueEnum)]
 enum CapabilityProtocol {
     Smtp,
+    SmtpStarttls,
     Imap,
     Pop3,
 }
@@ -256,19 +257,42 @@ fn capability_probe(protocol: CapabilityProtocol, host: &str, port: u16) -> EccR
         .enable_all()
         .build()
         .map_err(|_| failed("Could not start capability probe".into()))?;
-    let (label, status, capabilities) = rt
+    let (label, status, capabilities, tls_version) = rt
         .block_on(async {
             tokio::time::timeout(Duration::from_secs(8), async {
                 match protocol {
-                    CapabilityProtocol::Smtp => {
-                        let result = smtp::probe(&smtp::SmtpProbeConfig {
+                    CapabilityProtocol::Smtp | CapabilityProtocol::SmtpStarttls => {
+                        let config = smtp::SmtpProbeConfig {
                             host: host.into(),
                             port,
                             retry,
                             ..Default::default()
-                        })
-                        .await;
-                        ("SMTP", result.query_status, result.capabilities)
+                        };
+                        let explicit_tls = matches!(protocol, CapabilityProtocol::SmtpStarttls);
+                        let result = if explicit_tls {
+                            smtp::probe_starttls(&config).await
+                        } else {
+                            smtp::probe(&config).await
+                        };
+                        let tls_version = if explicit_tls {
+                            result
+                                .raw_txt
+                                .last()
+                                .and_then(|line| line.strip_prefix("starttls_verified="))
+                                .map(str::to_owned)
+                        } else {
+                            None
+                        };
+                        (
+                            if explicit_tls {
+                                "SMTP STARTTLS"
+                            } else {
+                                "SMTP"
+                            },
+                            result.query_status,
+                            result.capabilities,
+                            tls_version,
+                        )
                     }
                     CapabilityProtocol::Imap => {
                         let result = imap::probe(&imap::ImapProbeConfig {
@@ -278,7 +302,7 @@ fn capability_probe(protocol: CapabilityProtocol, host: &str, port: u16) -> EccR
                             ..Default::default()
                         })
                         .await;
-                        ("IMAP", result.query_status, result.capabilities)
+                        ("IMAP", result.query_status, result.capabilities, None)
                     }
                     CapabilityProtocol::Pop3 => {
                         let result = pop3::probe(&pop3::Pop3ProbeConfig {
@@ -288,7 +312,7 @@ fn capability_probe(protocol: CapabilityProtocol, host: &str, port: u16) -> EccR
                             ..Default::default()
                         })
                         .await;
-                        ("POP3", result.query_status, result.capabilities)
+                        ("POP3", result.query_status, result.capabilities, None)
                     }
                 }
             })
@@ -300,7 +324,12 @@ fn capability_probe(protocol: CapabilityProtocol, host: &str, port: u16) -> EccR
             "{label} capability exchange not verified ({status:?})"
         )));
     }
-    println!("{label} plaintext capability exchange passed. TLS, login and mail delivery were not tested.");
+    if matches!(protocol, CapabilityProtocol::SmtpStarttls) {
+        let version = tls_version.ok_or_else(|| failed("SMTP STARTTLS version missing".into()))?;
+        println!("{label} verified certificate and post-upgrade EHLO ({version}). Login and mail delivery were not tested.");
+    } else {
+        println!("{label} plaintext capability exchange passed. TLS, login and mail delivery were not tested.");
+    }
     // Debug-format server strings so control characters cannot reach the terminal.
     println!("Advertisements (not negotiated): {capabilities:?}");
     Ok(())
